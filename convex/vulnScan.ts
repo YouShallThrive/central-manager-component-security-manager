@@ -373,7 +373,7 @@ export const scanAllSites = action({
     });
 
     // If notify=true (e.g. from cron), schedule Slack notification automatically
-    if (args.notify && newVulns > 0) {
+    if (args.notify) {
       await ctx.scheduler.runAfter(0, internal.vulnScan.notifySlack, {});
     }
 
@@ -512,34 +512,43 @@ export const notifySlack = internalAction({
     }
 
     lines.push("");
-    const appUrl = process.env.APP_URL || "https://central.ystvps.com";
+    const appUrl =
+      process.env.APP_URL?.trim() ||
+      "https://security-manager.ystvps.com/dashboard";
     lines.push(`📊 <${appUrl}|View all details in Security Manager dashboard>`);
 
-    // Send via a Slack incoming webhook (direct provider call — the Viktor
-    // Spaces "coworker_send_slack_message" tool gateway is gone). Fail closed:
-    // if neither the env var nor the settings key is set, no notification is sent.
     const webhookUrl =
-      process.env.SLACK_WEBHOOK_URL ??
+      process.env.SLACK_WEBHOOK_URL?.trim() ||
       (await ctx.runQuery(internal.settings.getInternal, {
         key: "slack_webhook_url",
-      }));
+      }))?.trim();
 
-    if (webhookUrl) {
-      try {
-        const resp = await fetch(webhookUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ text: lines.join("\n") }),
-        });
+    if (!webhookUrl) {
+      throw new Error("Slack webhook is not configured; findings remain pending");
+    }
 
-        if (!resp.ok) {
-          console.error("Slack notification failed:", await resp.text());
-        }
-      } catch (e) {
-        console.error("Failed to send Slack notification:", e);
-      }
+    let resp: Response;
+    try {
+      resp = await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: lines.join("\n") }),
+      });
+    } catch {
+      throw new Error(
+        "Slack notification request failed; findings remain pending",
+      );
+    }
+
+    if (!resp.ok) {
+      throw new Error(
+        `Slack notification rejected (HTTP ${resp.status}); findings remain pending`,
+      );
+    }
+    if ((await resp.text()).trim() !== "ok") {
+      throw new Error(
+        "Slack notification was not acknowledged; findings remain pending",
+      );
     }
 
     // Mark all as notified
