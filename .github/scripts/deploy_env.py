@@ -8,7 +8,7 @@ loopback-only on the VPS). Flow, from the proven manual recipe:
   2. force-rebuild it, poll the deployment until it finishes
   3. read the built image tag (``<builder-uuid>:<commit-sha>``) from the logs
   4. repin that image in the stack's docker-compose and full-redeploy the stack
-  5. probe the loopback origin until the stack serves again
+  5. probe the frontend origin until the stack serves and the bundle rolled
 
 Usage: deploy_env.py <staging|prod>
 Env:   COOLIFY_API_TOKEN (required), GITHUB_SHA (image-tag fallback)
@@ -28,13 +28,13 @@ CONFIG = {
     "staging": {
         "service_uuid": "27d3y6sb89xfn2uezqy6zqeb",
         "frontend": ("lqxsedsxmgqez6em5fxohilb", "staging"),
-        "loopback": "http://127.0.0.1:6260",
+        "loopback": "http://127.0.0.1:6270",  # frontend :80 — the container that must swap
         "public": "https://staging-security-manager.ystvps.com",
     },
     "prod": {
         "service_uuid": "lndhsxhxrhg4z7jtbpbofwmr",
         "frontend": ("fsufb0hijgoehdrfl5jrwsqs", "main"),
-        "loopback": "http://127.0.0.1:5260",
+        "loopback": "http://127.0.0.1:5270",  # frontend :80 — the container that must swap
         "public": "https://security-manager.ystvps.com",
     },
 }
@@ -108,6 +108,19 @@ def repin_and_deploy(service_uuid, builder, tag):
     log(f"stack {service_uuid} redeploying with {tag}")
 
 
+def entry_asset(origin):
+    """Entry JS asset name the frontend serves now (assets/index-*.js), None if unreachable."""
+    try:
+        req = urllib.request.Request(origin,
+                                     headers={"User-Agent": "yst-deploy/1.0"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            html = r.read().decode(errors="replace")
+    except Exception:
+        return None
+    m = re.search(r"assets/index-[A-Za-z0-9_-]+\.js", html)
+    return m.group(0) if m else None
+
+
 def wait_healthy(loopback):
     req = urllib.request.Request(loopback,
                                  headers={"User-Agent": "yst-deploy/1.0"})
@@ -121,6 +134,22 @@ def wait_healthy(loopback):
             pass
         time.sleep(5)
     raise SystemExit(f"[deploy_env] stack did not serve on {loopback}")
+
+
+def wait_bundle_rolled(origin, baseline):
+    """Poll until the served entry asset changes — proof the stack actually rolled.
+
+    An unchanged bundle is legitimate for backend-only deploys (identical build),
+    so this reports instead of failing; it exists so a stale frontend can never
+    again look like a finished roll (security-manager PR #17).
+    """
+    deadline = time.time() + HEALTH_TIMEOUT
+    while time.time() < deadline:
+        asset = entry_asset(origin)
+        if asset and asset != baseline:
+            return asset
+        time.sleep(5)
+    return None
 
 
 def main():
@@ -137,8 +166,16 @@ def main():
     deployment = wait_build(dep)
     tag = image_tag(builder, deployment)
     log(f"built image {tag}")
+    baseline = entry_asset(cfg["loopback"])
     repin_and_deploy(cfg["service_uuid"], builder, tag)
     wait_healthy(cfg["loopback"])
+    rolled = wait_bundle_rolled(cfg["loopback"], baseline)
+    if rolled:
+        log(f"{env}/frontend bundle rolled: {baseline} -> {rolled}")
+    else:
+        log(f"{env}/frontend bundle unchanged ({baseline}) — expected for "
+            "backend-only deploys; if this deploy shipped src/ changes the "
+            "stack did NOT roll")
     log(f"{env}/frontend DONE — live at {cfg['public']}")
 
 
