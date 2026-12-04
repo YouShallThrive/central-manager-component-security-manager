@@ -136,6 +136,23 @@ def wait_healthy(loopback):
     raise SystemExit(f"[deploy_env] stack did not serve on {loopback}")
 
 
+def start_frontend(service_uuid):
+    """Queue a deploy of the frontend sub-container after the stack redeploy.
+
+    The full-stack deploy request does not reliably recreate running
+    sub-containers — Coolify keeps the previous image serving (hit on both
+    component stacks, 2026-12-04). The frontend sub-service start is what
+    actually swaps it; without this the roll must be finished by hand.
+    """
+    svc = api("GET", f"services/{service_uuid}")
+    fe = next((a["uuid"] for a in (svc.get("applications") or [])
+               if a.get("name") == "frontend"), None)
+    if not fe:
+        raise SystemExit(f"[deploy_env] no frontend sub-app in service {service_uuid}")
+    api("POST", f"services/{service_uuid}/applications/{fe}/start")
+    log(f"frontend sub-container {fe} start queued")
+
+
 def wait_bundle_rolled(origin, baseline):
     """Poll until the served entry asset changes — proof the stack actually rolled.
 
@@ -168,6 +185,7 @@ def main():
     log(f"built image {tag}")
     baseline = entry_asset(cfg["loopback"])
     repin_and_deploy(cfg["service_uuid"], builder, tag)
+    start_frontend(cfg["service_uuid"])
     wait_healthy(cfg["loopback"])
     rolled = wait_bundle_rolled(cfg["loopback"], baseline)
     if rolled:
