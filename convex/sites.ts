@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { GRADE_ORDER, recalcSiteScore, type Grade } from "./securityScore";
 import { query, internalMutation, internalQuery, mutation } from "./_generated/server";
+import { requireUser } from "./lib/auth";
 
 const gradeValidator = v.optional(
   v.union(
@@ -62,6 +63,7 @@ export const list = query({
   },
   returns: v.array(siteReturnValidator),
   handler: async (ctx, args) => {
+    await requireUser(ctx);
     let sites;
     if (args.accountId) {
       sites = await ctx.db
@@ -101,6 +103,7 @@ export const get = query({
   args: { id: v.id("sites") },
   returns: v.union(siteReturnValidator, v.null()),
   handler: async (ctx, args) => {
+    await requireUser(ctx);
     return await ctx.db.get(args.id);
   },
 });
@@ -121,6 +124,7 @@ export const stats = query({
     wordfenceSites: v.number(),
   }),
   handler: async (ctx) => {
+    await requireUser(ctx);
     const allSites = await ctx.db.query("sites").collect();
     return {
       total: allSites.length,

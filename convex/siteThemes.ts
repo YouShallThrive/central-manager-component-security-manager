@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { query, internalMutation, internalQuery } from "./_generated/server";
+import { requireUser } from "./lib/auth";
 
 const themeFields = {
   slug: v.string(),
@@ -21,6 +22,7 @@ export const listBySite = query({
     }),
   ),
   handler: async (ctx, args) => {
+    await requireUser(ctx);
     return await ctx.db
       .query("siteThemes")
       .withIndex("by_site", q => q.eq("siteId", args.siteId))

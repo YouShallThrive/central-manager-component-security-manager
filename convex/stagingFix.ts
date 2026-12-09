@@ -61,6 +61,7 @@ import {
   parseCoreVersion,
   parseVersionPhp,
 } from "./wpCore";
+import { requireUser } from "./lib/auth";
 
 const ROCKET_API_BASE = "https://api.rocket.net/v1";
 const CONCURRENCY = 3;
@@ -214,6 +215,7 @@ export const plan = query({
   args: { siteIds: v.array(v.id("sites")) },
   returns: v.array(planValidator),
   handler: async (ctx, { siteIds }) => {
+    await requireUser(ctx);
     const plans = await Promise.all(
       [...new Set(siteIds)].map(id => buildPlan(ctx, id)),
     );
@@ -286,6 +288,7 @@ export const job = query({
     }),
   ),
   handler: async (ctx, { jobId }) => {
+    await requireUser(ctx);
     const j = await ctx.db.get(jobId);
     if (!j) return null;
     const items = await ctx.db
@@ -314,6 +317,7 @@ export const latestJobId = query({
   args: {},
   returns: v.union(v.id("stagingFixJobs"), v.null()),
   handler: async ctx => {
+    await requireUser(ctx);
     const j = await ctx.db.query("stagingFixJobs").order("desc").first();
     return j?._id ?? null;
   },

@@ -6,7 +6,7 @@
  *   and sends Slack alerts for any new findings.
  */
 import { cronJobs } from "convex/server";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 
 const crons = cronJobs();
 
@@ -14,7 +14,7 @@ const crons = cronJobs();
 crons.daily(
   "daily-plugin-sync",
   { hourUTC: 5, minuteUTC: 0 },
-  api.sync.syncEverything,
+  internal.sync.syncEverythingInternal,
   {},
 );
 
@@ -23,7 +23,7 @@ crons.daily(
 crons.daily(
   "daily-vuln-scan",
   { hourUTC: 6, minuteUTC: 0 },
-  api.vulnScan.scanAllSites,
+  internal.vulnScan.scanAllSitesInternal,
   { notify: true },
 );
 

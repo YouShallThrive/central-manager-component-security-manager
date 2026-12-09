@@ -16,6 +16,7 @@ import type * as credentialSync from "../credentialSync.js";
 import type * as crons from "../crons.js";
 import type * as fixSections from "../fixSections.js";
 import type * as http from "../http.js";
+import type * as lib_auth from "../lib/auth.js";
 import type * as phpVersions from "../phpVersions.js";
 import type * as rocketAccounts from "../rocketAccounts.js";
 import type * as securityScore from "../securityScore.js";
@@ -51,6 +52,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   fixSections: typeof fixSections;
   http: typeof http;
+  "lib/auth": typeof lib_auth;
   phpVersions: typeof phpVersions;
   rocketAccounts: typeof rocketAccounts;
   securityScore: typeof securityScore;

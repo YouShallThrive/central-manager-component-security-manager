@@ -1,6 +1,6 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 import { auth } from "./auth";
 
 declare const process: { env: Record<string, string | undefined> };
@@ -79,7 +79,7 @@ http.route({
       }
 
       // Phase 1: Sync sites only (fast — no security scanning)
-      const syncResult = await ctx.runAction(api.sync.syncSitesOnly, {});
+      const syncResult = await ctx.runAction(internal.sync.syncSitesOnly, {});
 
       // Phase 2: Start batched security scanning (runs in background)
       await ctx.scheduler.runAfter(1000, internal.sync.scanBatch, { offset: 0 });
@@ -133,7 +133,7 @@ http.route({
         });
       }
 
-      const result = await ctx.runAction(api.vulnScan.scanAllSites, {});
+      const result = await ctx.runAction(internal.vulnScan.scanAllSitesInternal, {});
 
       // Notify Slack about new vulnerabilities if any
       if (result.newVulns > 0) {
