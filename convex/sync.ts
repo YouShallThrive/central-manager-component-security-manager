@@ -1,3 +1,4 @@
+import { requireAccess } from "./access";
 import { calculateSecurityScore } from "./securityScore";
 import { isStagingDomain } from "./stagingGuard";
 import { compareVersions } from "./vulnScan";
@@ -504,7 +505,7 @@ async function scanSiteSecurity(
 
 // ─── Public Actions ──────────────────────────────────────────
 
-export const syncEverything = action({
+export const syncEverythingInternal = internalAction({
   args: {},
   returns: v.object({
     sitesSynced: v.number(),
@@ -705,7 +706,7 @@ const BATCH_SIZE = 30;
  * Phase 1: Sync sites from Rocket.net — no security scanning.
  * Fast enough to complete within 10 min even with 400+ sites.
  */
-export const syncSitesOnly = action({
+export const syncSitesOnlyInternal = internalAction({
   args: {},
   returns: v.object({ sitesSynced: v.number(), errors: v.number() }),
   handler: async (ctx) => {
@@ -871,5 +872,27 @@ export const scanBatch = internalAction({
     }
 
     return { scanned, errors, hasMore };
+  },
+});
+
+export const syncEverything = action({
+  args: {},
+  returns: v.object({
+    sitesSynced: v.number(),
+    sitesScanned: v.number(),
+    errors: v.number(),
+  }),
+  handler: async (ctx, args): Promise<{ sitesSynced: number; sitesScanned: number; errors: number }> => {
+    await requireAccess(ctx);
+    return await ctx.runAction(internal.sync.syncEverythingInternal, args);
+  },
+});
+
+export const syncSitesOnly = action({
+  args: {},
+  returns: v.object({ sitesSynced: v.number(), errors: v.number() }),
+  handler: async (ctx, args): Promise<{ sitesSynced: number; errors: number }> => {
+    await requireAccess(ctx);
+    return await ctx.runAction(internal.sync.syncSitesOnlyInternal, args);
   },
 });

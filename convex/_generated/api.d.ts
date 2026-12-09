@@ -10,6 +10,7 @@
 
 import type * as SmtpEmail from "../SmtpEmail.js";
 import type * as actionLogs from "../actionLogs.js";
+import type * as access from "../access.js";
 import type * as auth from "../auth.js";
 import type * as constants from "../constants.js";
 import type * as credentialSync from "../credentialSync.js";
@@ -19,7 +20,6 @@ import type * as http from "../http.js";
 import type * as phpVersions from "../phpVersions.js";
 import type * as rocketAccounts from "../rocketAccounts.js";
 import type * as securityScore from "../securityScore.js";
-import type * as seedTestUser from "../seedTestUser.js";
 import type * as settings from "../settings.js";
 import type * as siteMuPlugins from "../siteMuPlugins.js";
 import type * as sitePlugins from "../sitePlugins.js";
@@ -30,7 +30,6 @@ import type * as ssoAuth from "../ssoAuth.js";
 import type * as stagingFix from "../stagingFix.js";
 import type * as stagingGuard from "../stagingGuard.js";
 import type * as sync from "../sync.js";
-import type * as testAuth from "../testAuth.js";
 import type * as users from "../users.js";
 import type * as vulnScan from "../vulnScan.js";
 import type * as vulnerabilities from "../vulnerabilities.js";
@@ -45,6 +44,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   SmtpEmail: typeof SmtpEmail;
   actionLogs: typeof actionLogs;
+  access: typeof access;
   auth: typeof auth;
   constants: typeof constants;
   credentialSync: typeof credentialSync;
@@ -54,7 +54,6 @@ declare const fullApi: ApiFromModules<{
   phpVersions: typeof phpVersions;
   rocketAccounts: typeof rocketAccounts;
   securityScore: typeof securityScore;
-  seedTestUser: typeof seedTestUser;
   settings: typeof settings;
   siteMuPlugins: typeof siteMuPlugins;
   sitePlugins: typeof sitePlugins;
@@ -65,7 +64,6 @@ declare const fullApi: ApiFromModules<{
   stagingFix: typeof stagingFix;
   stagingGuard: typeof stagingGuard;
   sync: typeof sync;
-  testAuth: typeof testAuth;
   users: typeof users;
   vulnScan: typeof vulnScan;
   vulnerabilities: typeof vulnerabilities;

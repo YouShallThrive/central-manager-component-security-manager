@@ -1,3 +1,4 @@
+import { requireAccess } from "./access";
 import { componentType } from "./schema";
 import { recalcSiteScore } from "./securityScore";
 /**
@@ -57,6 +58,7 @@ export const list = query({
   },
   returns: v.array(vulnReturnValidator),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     let vulns;
 
     if (args.siteId) {
@@ -132,6 +134,7 @@ export const stats = query({
     updateAvailable: v.number(),
   }),
   handler: async (ctx) => {
+    await requireAccess(ctx);
     const all = await ctx.db.query("vulnerabilities").collect();
     const openVulns = all.filter((v) => v.status === "open");
     const siteIds = new Set(openVulns.map((v) => v.siteId));
@@ -154,6 +157,7 @@ export const bySite = query({
   args: { siteId: v.id("sites") },
   returns: v.array(vulnReturnValidator),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     const vulns = await ctx.db
       .query("vulnerabilities")
       .withIndex("by_site", (q) => q.eq("siteId", args.siteId))
@@ -305,6 +309,7 @@ export const dismissVuln = mutation({
   args: { id: v.id("vulnerabilities") },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
     await ctx.db.patch(args.id, {
@@ -322,6 +327,7 @@ export const reopenVuln = mutation({
   args: { id: v.id("vulnerabilities") },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
     await ctx.db.patch(args.id, {

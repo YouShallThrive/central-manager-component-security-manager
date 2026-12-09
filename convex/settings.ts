@@ -1,17 +1,6 @@
+import { requireAccess } from "./access";
 import { v } from "convex/values";
 import { query, internalMutation, internalQuery } from "./_generated/server";
-
-export const get = query({
-  args: { key: v.string() },
-  returns: v.union(v.string(), v.null()),
-  handler: async (ctx, args) => {
-    const row = await ctx.db
-      .query("settings")
-      .withIndex("by_key", (q) => q.eq("key", args.key))
-      .unique();
-    return row?.value ?? null;
-  },
-});
 
 export const getInternal = internalQuery({
   args: { key: v.string() },
@@ -56,6 +45,7 @@ export const getVulnScanProgress = query({
     v.null(),
   ),
   handler: async (ctx) => {
+    await requireAccess(ctx);
     const row = await ctx.db
       .query("settings")
       .withIndex("by_key", (q) => q.eq("key", "vuln_scan_progress"))
@@ -84,6 +74,7 @@ export const getSyncProgress = query({
     v.null(),
   ),
   handler: async (ctx) => {
+    await requireAccess(ctx);
     const row = await ctx.db
       .query("settings")
       .withIndex("by_key", (q) => q.eq("key", "sync_progress"))

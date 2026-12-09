@@ -34,19 +34,18 @@ export const pullFromServerManagement = internalAction({
   }),
   handler: async (ctx): Promise<{ synced: number; removed: number; error?: string }> => {
     let smUrl = process.env.SERVER_MANAGEMENT_URL;
-    let secret = process.env.SSO_SHARED_SECRET;
+    const secret = process.env.SECURITY_MANAGER_CREDENTIAL_SYNC_SECRET;
 
     // Fallback to settings table if env vars not set
-    if (!smUrl || !secret) {
-      const config: { serverManagementUrl: string; ssoSharedSecret: string } | null = await ctx.runQuery(internal.credentialSync.getConfig, {});
+    if (!smUrl) {
+      const config: { serverManagementUrl: string } | null = await ctx.runQuery(internal.credentialSync.getConfig, {});
       if (config) {
         smUrl = smUrl || config.serverManagementUrl;
-        secret = secret || config.ssoSharedSecret;
       }
     }
 
     if (!smUrl || !secret) {
-      return { synced: 0, removed: 0, error: "SERVER_MANAGEMENT_URL or SSO_SHARED_SECRET not configured" };
+      return { synced: 0, removed: 0, error: "SERVER_MANAGEMENT_URL or SECURITY_MANAGER_CREDENTIAL_SYNC_SECRET not configured" };
     }
 
     try {
@@ -71,9 +70,6 @@ export const pullFromServerManagement = internalAction({
       // Get current local accounts
       const localAccounts = await ctx.runQuery(internal.rocketAccounts.listAll, {});
 
-      // Track which remote labels we've seen
-      const remoteLabels = new Set(remoteCredentials.map((c) => c.label));
-
       // Upsert: update existing or create new local accounts
       let synced = 0;
       for (const cred of remoteCredentials) {
@@ -94,17 +90,9 @@ export const pullFromServerManagement = internalAction({
         synced++;
       }
 
-      // Remove local accounts that no longer exist in Server Management
-      let removed = 0;
-      for (const local of localAccounts) {
-        if (!remoteLabels.has(local.label)) {
-          // Use the existing rocketAccounts.remove to cascade-delete sites etc.
-          await ctx.runMutation(internal.credentialSync.cascadeDeleteAccount, {
-            id: local._id,
-          });
-          removed++;
-        }
-      }
+      // A missing upstream account must never delete local sites or findings.
+      // Retain records for a deliberate, authenticated human removal instead.
+      const removed = 0;
 
       return { synced, removed };
     } catch (e) {
@@ -153,44 +141,6 @@ export const insertAccount = internalMutation({
   },
 });
 
-export const cascadeDeleteAccount = internalMutation({
-  args: {
-    id: v.id("rocketAccounts"),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const sites = await ctx.db
-      .query("sites")
-      .withIndex("by_account", (q) => q.eq("accountId", args.id))
-      .collect();
-
-    for (const site of sites) {
-      const plugins = await ctx.db
-        .query("sitePlugins")
-        .withIndex("by_site", (q) => q.eq("siteId", site._id))
-        .collect();
-      for (const p of plugins) await ctx.db.delete(p._id);
-
-      const muPlugins = await ctx.db
-        .query("siteMuPlugins")
-        .withIndex("by_site", (q) => q.eq("siteId", site._id))
-        .collect();
-      for (const m of muPlugins) await ctx.db.delete(m._id);
-
-      const logs = await ctx.db
-        .query("actionLogs")
-        .withIndex("by_site", (q) => q.eq("siteId", site._id))
-        .collect();
-      for (const l of logs) await ctx.db.delete(l._id);
-
-      await ctx.db.delete(site._id);
-    }
-
-    await ctx.db.delete(args.id);
-    return null;
-  },
-});
-
 // ── Settings-based config fallback ──────────────────────────
 
 export const getConfig = internalQuery({
@@ -200,29 +150,19 @@ export const getConfig = internalQuery({
       .query("settings")
       .withIndex("by_key", (q) => q.eq("key", "server_management_url"))
       .first();
-    const secretSetting = await ctx.db
-      .query("settings")
-      .withIndex("by_key", (q) => q.eq("key", "sso_shared_secret"))
-      .first();
-
-    if (!urlSetting || !secretSetting) return null;
-    return {
-      serverManagementUrl: urlSetting.value,
-      ssoSharedSecret: secretSetting.value,
-    };
+    if (!urlSetting) return null;
+    return { serverManagementUrl: urlSetting.value };
   },
 });
 
 export const upsertConfig = internalMutation({
   args: {
     serverManagementUrl: v.string(),
-    ssoSharedSecret: v.string(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const pairs = [
       { key: "server_management_url", value: args.serverManagementUrl },
-      { key: "sso_shared_secret", value: args.ssoSharedSecret },
     ];
     for (const { key, value } of pairs) {
       const existing = await ctx.db

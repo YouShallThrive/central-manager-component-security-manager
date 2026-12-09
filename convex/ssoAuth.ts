@@ -1,3 +1,4 @@
+import { isAllowedEmail } from "./access";
 /**
  * SSO Credentials provider for component apps.
  * Verifies HMAC-signed tokens from Central Manager and auto-creates/signs-in users.
@@ -8,26 +9,32 @@ import type { DataModel } from "./_generated/dataModel";
 
 declare const process: { env: Record<string, string | undefined> };
 
-async function hmacSign(message: string, secret: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    encoder.encode(message),
-  );
-  const bytes = new Uint8Array(signature);
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
+async function verifyHmac(
+  message: string,
+  signature: string,
+  secret: string,
+): Promise<boolean> {
+  try {
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw",
+      encoder.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
+    const bytes = Uint8Array.from(base64UrlDecode(signature), char =>
+      char.charCodeAt(0),
+    );
+    return await crypto.subtle.verify(
+      "HMAC",
+      key,
+      bytes,
+      encoder.encode(message),
+    );
+  } catch {
+    return false;
   }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function base64UrlDecode(str: string): string {
@@ -41,9 +48,10 @@ export const SSOCredentials = ConvexCredentials<DataModel>({
   id: "sso",
   authorize: async (params, ctx) => {
     const token = params.token as string;
-    if (!token) throw new Error("No SSO token provided");
+    if (typeof token !== "string" || !token || token.length > 8192)
+      throw new Error("Invalid SSO token");
 
-    const secret = process.env.SSO_SHARED_SECRET;
+    const secret = process.env.SECURITY_MANAGER_SSO_SECRET;
     if (!secret) throw new Error("SSO not configured");
 
     // Parse token: base64url(payload).signature
@@ -58,20 +66,28 @@ export const SSOCredentials = ConvexCredentials<DataModel>({
     const payload = JSON.parse(payloadStr);
 
     // Verify expiry
-    if (!payload.exp || Date.now() > payload.exp) {
+    if (
+      payload.aud !== "security-manager" ||
+      typeof payload.exp !== "number" ||
+      !Number.isFinite(payload.exp) ||
+      Date.now() >= payload.exp ||
+      payload.exp > Date.now() + 5 * 60_000
+    ) {
       throw new Error("SSO token expired");
     }
 
     // Verify HMAC signature
-    const expectedSig = await hmacSign(payloadStr, secret);
-    if (sig !== expectedSig) {
+    if (!(await verifyHmac(payloadStr, sig, secret))) {
       throw new Error("Invalid SSO token signature");
     }
 
-    const email = payload.email as string;
+    const email =
+      typeof payload.email === "string"
+        ? payload.email.trim().toLowerCase()
+        : "";
     const name = payload.name as string;
 
-    if (!email) throw new Error("No email in SSO token");
+    if (!isAllowedEmail(email)) throw new Error("Access denied");
 
     // Try to retrieve existing account, or create new one
     try {
