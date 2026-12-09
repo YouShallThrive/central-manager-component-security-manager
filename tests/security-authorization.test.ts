@@ -1,6 +1,19 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { check } from "../convex/access";
+import { getFunctionName } from "convex/server";
+
+const savedEmails = process.env.SECURITY_MANAGER_ALLOWED_EMAILS;
+const savedCutoff = process.env.SECURITY_MANAGER_SESSION_NOT_BEFORE;
+afterEach(() => {
+  if (savedEmails === undefined)
+    delete process.env.SECURITY_MANAGER_ALLOWED_EMAILS;
+  else process.env.SECURITY_MANAGER_ALLOWED_EMAILS = savedEmails;
+  if (savedCutoff === undefined)
+    delete process.env.SECURITY_MANAGER_SESSION_NOT_BEFORE;
+  else process.env.SECURITY_MANAGER_SESSION_NOT_BEFORE = savedCutoff;
+});
 
 // Enumerate the real registered business API, not a hand-maintained subset.
 const publicFunctions: { path: string; name: string; fn: any }[] = [];
@@ -43,5 +56,73 @@ describe("anonymous business API denial", () => {
       );
       expect(touched).toBe(false);
     });
+  }
+});
+
+describe("authenticated rejected-identity matrix across every business API", () => {
+  const user = {
+    _id: "user",
+    email: "owner@example.invalid",
+    emailVerificationTime: 1,
+  };
+  const session = {
+    _id: "session",
+    userId: "user",
+    _creationTime: 1001,
+    expirationTime: Date.now() + 3600_000,
+  };
+  const cases = [
+    [
+      "verified outsider",
+      { ...user, email: "outsider@example.invalid" },
+      session,
+    ],
+    [
+      "unverified member",
+      { ...user, emailVerificationTime: undefined },
+      session,
+    ],
+    ["deleted user", null, session],
+    ["deleted session", user, null],
+    ["pre-containment session", user, { ...session, _creationTime: 999 }],
+    ["expired session", user, { ...session, expirationTime: 1 }],
+    ["wrong-owner session", user, { ...session, userId: "outsider" }],
+  ] as const;
+  for (const [category, fixtureUser, fixtureSession] of cases) {
+    for (const { path, name, fn } of publicFunctions) {
+      test(`${category}: ${path}:${name} denies with no business effects`, async () => {
+        process.env.SECURITY_MANAGER_ALLOWED_EMAILS = "owner@example.invalid";
+        process.env.SECURITY_MANAGER_SESSION_NOT_BEFORE = "1000";
+        let touched = false;
+        const forbidden = () => {
+          touched = true;
+          throw new Error("Unexpected business side effect");
+        };
+        const ctx: any = {
+          auth: { getUserIdentity: async () => ({ subject: "user|session" }) },
+          db: {
+            get: async (id: string) =>
+              id === "user"
+                ? fixtureUser
+                : id === "session"
+                  ? fixtureSession
+                  : forbidden(),
+            query: forbidden,
+            insert: forbidden,
+            patch: forbidden,
+            delete: forbidden,
+          },
+          runQuery: async (ref: any) => {
+            if (getFunctionName(ref) !== "access:check") return forbidden();
+            return (check as any)._handler(ctx, {});
+          },
+          runMutation: forbidden,
+          runAction: forbidden,
+          scheduler: { runAfter: forbidden },
+        };
+        await expect(fn._handler(ctx, {})).rejects.toThrow("Unauthorized");
+        expect(touched).toBe(false);
+      });
+    }
   }
 });

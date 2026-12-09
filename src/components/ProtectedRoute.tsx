@@ -1,4 +1,8 @@
-import { useConvexAuth } from "convex/react";
+import { routeAccess } from "../lib/routeAccess";
+import { useConvexAuth, useQuery } from "convex/react";
+import { useAuthActions } from "@convex-dev/auth/react";
+import { api } from "../../convex/_generated/api";
+import { Button } from "./ui/button";
 import { Navigate, Outlet } from "react-router-dom";
 import {
   Sidebar,
@@ -65,13 +69,34 @@ function AppSkeleton() {
 
 export function ProtectedRoute() {
   const { isAuthenticated, isLoading } = useConvexAuth();
+  const { signOut } = useAuthActions();
+  const user = useQuery(api.auth.currentUser, isAuthenticated ? {} : "skip");
 
-  if (isLoading) {
+  const access = routeAccess(isLoading, isAuthenticated, user);
+
+  if (access === "loading") {
     return <AppSkeleton />;
   }
 
-  if (!isAuthenticated) {
+  if (access === "login") {
     return <Navigate to="/login" replace />;
+  }
+
+  if (access === "reauthenticate") {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <div role="alert" className="max-w-md space-y-4 text-center">
+          <h1 className="text-xl font-semibold">
+            Sign in again to verify access
+          </h1>
+          <p className="text-muted-foreground">
+            This session is no longer authorized. Sign out, then open Security
+            Manager through Central Manager.
+          </p>
+          <Button onClick={() => void signOut()}>Sign out</Button>
+        </div>
+      </main>
+    );
   }
 
   return <Outlet />;

@@ -10,7 +10,7 @@ import { Loader2 } from "lucide-react";
  */
 export function SSOGate() {
   const { signIn } = useAuthActions();
-  const { isAuthenticated, isLoading } = useConvexAuth();
+  const { isLoading } = useConvexAuth();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const attempted = useRef(false);
@@ -19,7 +19,7 @@ export function SSOGate() {
   const ssoToken = searchParams.get("sso_token");
 
   useEffect(() => {
-    if (!ssoToken || isLoading || isAuthenticated || attempted.current) return;
+    if (!ssoToken || isLoading || attempted.current) return;
 
     attempted.current = true;
     setSsoInProgress(true);
@@ -40,9 +40,9 @@ export function SSOGate() {
       .finally(() => {
         setSsoInProgress(false);
       });
-  }, [ssoToken, isLoading, isAuthenticated, signIn, navigate]);
+  }, [ssoToken, isLoading, signIn, navigate]);
 
-  if (ssoInProgress || (ssoToken && !isAuthenticated && !attempted.current)) {
+  if (ssoInProgress || (ssoToken && !attempted.current)) {
     return (
       <div className="flex h-screen items-center justify-center">
         <div className="flex flex-col items-center gap-3">
