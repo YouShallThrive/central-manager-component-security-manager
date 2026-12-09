@@ -1,3 +1,4 @@
+import { requireAccess } from "./access";
 import { v } from "convex/values";
 import { internalMutation, query } from "./_generated/server";
 
@@ -21,6 +22,7 @@ export const list = query({
     }),
   ),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     let q;
     if (args.siteId) {
       q = ctx.db
@@ -79,6 +81,7 @@ export const listEnriched = query({
     }),
   ),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     const logs = await ctx.db.query("actionLogs").order("desc").collect();
     const batch = logs.slice(0, args.limit ?? 200);
 

@@ -1,6 +1,6 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 import { auth } from "./auth";
 
 declare const process: { env: Record<string, string | undefined> };
@@ -16,10 +16,10 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     try {
       const body = await request.json();
-      const { serverManagementUrl, ssoSharedSecret, adminKey } = body;
+      const { serverManagementUrl, adminKey } = body;
 
-      const secret = process.env.SSO_SHARED_SECRET;
-      if (!adminKey || adminKey !== secret) {
+      const secret = process.env.SECURITY_MANAGER_ADMIN_SECRET;
+      if (!secret || !adminKey || adminKey !== secret) {
         return new Response(JSON.stringify({ error: "Unauthorized" }), {
           status: 403,
           headers: { "Content-Type": "application/json" },
@@ -28,7 +28,6 @@ http.route({
 
       await ctx.runMutation(internal.credentialSync.upsertConfig, {
         serverManagementUrl,
-        ssoSharedSecret,
       });
 
       // Pull credentials first
@@ -70,8 +69,8 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     try {
       const body = await request.json();
-      const secret = process.env.SSO_SHARED_SECRET;
-      if (!body.adminKey || body.adminKey !== secret) {
+      const secret = process.env.SECURITY_MANAGER_ADMIN_SECRET;
+      if (!secret || !body.adminKey || body.adminKey !== secret) {
         return new Response(JSON.stringify({ error: "Unauthorized" }), {
           status: 403,
           headers: { "Content-Type": "application/json" },
@@ -79,7 +78,7 @@ http.route({
       }
 
       // Phase 1: Sync sites only (fast — no security scanning)
-      const syncResult = await ctx.runAction(api.sync.syncSitesOnly, {});
+      const syncResult = await ctx.runAction(internal.sync.syncSitesOnlyInternal, {});
 
       // Phase 2: Start batched security scanning (runs in background)
       await ctx.scheduler.runAfter(1000, internal.sync.scanBatch, { offset: 0 });
@@ -125,15 +124,15 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     try {
       const body = await request.json();
-      const secret = process.env.SSO_SHARED_SECRET;
-      if (!body.adminKey || body.adminKey !== secret) {
+      const secret = process.env.SECURITY_MANAGER_ADMIN_SECRET;
+      if (!secret || !body.adminKey || body.adminKey !== secret) {
         return new Response(JSON.stringify({ error: "Unauthorized" }), {
           status: 403,
           headers: { "Content-Type": "application/json" },
         });
       }
 
-      const result = await ctx.runAction(api.vulnScan.scanAllSites, {});
+      const result = await ctx.runAction(internal.vulnScan.scanAllSitesInternal, {});
 
       // Notify Slack about new vulnerabilities if any
       if (result.newVulns > 0) {
@@ -176,8 +175,8 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     try {
       const body = await request.json();
-      const secret = process.env.SSO_SHARED_SECRET;
-      if (!body.adminKey || body.adminKey !== secret) {
+      const secret = process.env.SECURITY_MANAGER_ADMIN_SECRET;
+      if (!secret || !body.adminKey || body.adminKey !== secret) {
         return new Response(JSON.stringify({ error: "Unauthorized" }), {
           status: 403,
           headers: { "Content-Type": "application/json" },
@@ -223,8 +222,8 @@ http.route({
   path: "/api/admin/recalc-scores",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
-    const secret = process.env.SSO_SHARED_SECRET;
-    if (request.headers.get("Authorization") !== `Bearer ${secret}`) {
+    const secret = process.env.SECURITY_MANAGER_ADMIN_SECRET;
+    if (!secret || request.headers.get("Authorization") !== `Bearer ${secret}`) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 403, headers: { "Content-Type": "application/json" } });
     }
     const result = await ctx.runMutation(internal.securityScore.recalcAll, {});

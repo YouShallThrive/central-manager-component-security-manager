@@ -1,7 +1,7 @@
+import { requireAccess, isAllowedEmail } from "./access";
 import { Password } from "@convex-dev/auth/providers/Password";
 import { convexAuth, getAuthUserId } from "@convex-dev/auth/server";
 import { query } from "./_generated/server";
-import { TestCredentials } from "./testAuth";
 import { SSOCredentials } from "./ssoAuth";
 import { SmtpEmail, SmtpPasswordReset } from "./SmtpEmail";
 
@@ -34,10 +34,6 @@ if (jwtPrivateKey) {
   process.env.JWT_PRIVATE_KEY = decodePrivateKey(jwtPrivateKey);
 }
 
-// Only register the @test.local credentials provider on preview/dev Convex
-// deployments. `IS_PREVIEW` is set per-deployment (true on dev, false on prod).
-// On production it is "false" or unset, so the test provider is omitted
-// entirely and `signIn("test", ...)` fails with "Provider not configured".
 export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   providers: [
     Password({
@@ -49,18 +45,19 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
             "Sign-ups are disabled. Access is granted through the Central Manager.",
           );
         }
+        if (!isAllowedEmail(params.email)) throw new Error("Access denied");
         return { email: params.email as string };
       },
     }),
     SSOCredentials,
-    ...(process.env.IS_PREVIEW === "true" ? [TestCredentials] : []),
   ],
 });
 
 export const currentUser = query({
   args: {},
   handler: async ctx => {
-    const userId = await getAuthUserId(ctx);
+    if (!(await getAuthUserId(ctx))) return null;
+    const userId = await requireAccess(ctx).catch(() => null);
     if (!userId) return null;
     return await ctx.db.get(userId);
   },

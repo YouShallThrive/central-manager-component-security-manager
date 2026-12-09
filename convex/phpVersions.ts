@@ -1,3 +1,4 @@
+import { requireAccess } from "./access";
 /**
  * PHP version sync.
  *
@@ -171,6 +172,7 @@ export const syncAll = action({
   args: {},
   returns: v.object({ scheduled: v.boolean(), sites: v.number() }),
   handler: async (ctx): Promise<{ scheduled: boolean; sites: number }> => {
+    await requireAccess(ctx);
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
@@ -194,6 +196,7 @@ export const summary = query({
     byVersion: v.array(v.object({ version: v.string(), count: v.number() })),
   }),
   handler: async (ctx) => {
+    await requireAccess(ctx);
     const sites = await ctx.db.query("sites").collect();
     const counts = new Map<string, number>();
     let known = 0;

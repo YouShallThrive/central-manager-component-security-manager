@@ -1,3 +1,4 @@
+import { requireAccess } from "./access";
 /**
  * Rocket.net account management — supports multiple hosting accounts.
  */
@@ -41,6 +42,7 @@ export const list = query({
     }),
   ),
   handler: async (ctx) => {
+    await requireAccess(ctx);
     const accounts = await ctx.db.query("rocketAccounts").collect();
     return accounts.map((a) => ({
       _id: a._id,
@@ -76,6 +78,7 @@ export const hasAny = query({
   args: {},
   returns: v.boolean(),
   handler: async (ctx) => {
+    await requireAccess(ctx);
     const first = await ctx.db.query("rocketAccounts").first();
     return first !== null;
   },
@@ -88,6 +91,7 @@ export const add = mutation({
   },
   returns: v.id("rocketAccounts"),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     return await ctx.db.insert("rocketAccounts", {
       label: args.label,
       apiToken: args.apiToken,
@@ -105,6 +109,7 @@ export const updateLabel = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     await ctx.db.patch(args.id, { label: args.label });
     return null;
   },
@@ -117,6 +122,7 @@ export const updateToken = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     await ctx.db.patch(args.id, {
       apiToken: args.apiToken,
       hasToken: !!args.apiToken,
@@ -132,6 +138,7 @@ export const remove = mutation({
   args: { id: v.id("rocketAccounts") },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     const sites = await ctx.db
       .query("sites")
       .withIndex("by_account", (q) => q.eq("accountId", args.id))

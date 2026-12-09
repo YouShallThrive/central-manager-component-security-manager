@@ -1,3 +1,4 @@
+import { requireAccess } from "./access";
 /**
  * Bulk "fix on staging": for selected production sites, apply v1 fixes to
  * each site's Rocket.net STAGING copy only. Pushing staging → live is out of
@@ -214,6 +215,7 @@ export const plan = query({
   args: { siteIds: v.array(v.id("sites")) },
   returns: v.array(planValidator),
   handler: async (ctx, { siteIds }) => {
+    await requireAccess(ctx);
     const plans = await Promise.all(
       [...new Set(siteIds)].map(id => buildPlan(ctx, id)),
     );
@@ -227,6 +229,7 @@ export const start = mutation({
   args: { siteIds: v.array(v.id("sites")) },
   returns: v.id("stagingFixJobs"),
   handler: async (ctx, { siteIds }) => {
+    await requireAccess(ctx);
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
 
@@ -286,6 +289,7 @@ export const job = query({
     }),
   ),
   handler: async (ctx, { jobId }) => {
+    await requireAccess(ctx);
     const j = await ctx.db.get(jobId);
     if (!j) return null;
     const items = await ctx.db
@@ -314,6 +318,7 @@ export const latestJobId = query({
   args: {},
   returns: v.union(v.id("stagingFixJobs"), v.null()),
   handler: async ctx => {
+    await requireAccess(ctx);
     const j = await ctx.db.query("stagingFixJobs").order("desc").first();
     return j?._id ?? null;
   },

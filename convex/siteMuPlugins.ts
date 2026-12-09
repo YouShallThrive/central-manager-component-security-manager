@@ -1,3 +1,4 @@
+import { requireAccess } from "./access";
 import { v } from "convex/values";
 import { query, internalMutation } from "./_generated/server";
 
@@ -14,6 +15,7 @@ export const listBySite = query({
     }),
   ),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     return await ctx.db
       .query("siteMuPlugins")
       .withIndex("by_site", (q) => q.eq("siteId", args.siteId))

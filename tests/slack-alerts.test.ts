@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { getFunctionName } from "convex/server";
-import { notifySlack, scanAllSites } from "../convex/vulnScan";
+import { notifySlack, scanAllSitesInternal } from "../convex/vulnScan";
 
 const originalFetch = globalThis.fetch;
 const originalEnv = { ...process.env };
@@ -62,7 +62,7 @@ function mockDelivery(response: () => Promise<Response>) {
 // Exercise registered handlers with fake storage and HTTP only.
 const notify = (ctx: any) => (notifySlack as any)._handler(ctx, {});
 const scan = (ctx: any, notify: boolean) =>
-  (scanAllSites as any)._handler(ctx, { notify });
+  (scanAllSitesInternal as any)._handler(ctx, { notify });
 
 describe("Slack vulnerability delivery", () => {
   test("missing webhook fails without acknowledging findings", async () => {

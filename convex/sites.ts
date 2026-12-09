@@ -1,3 +1,4 @@
+import { requireAccess } from "./access";
 import { v } from "convex/values";
 import { GRADE_ORDER, recalcSiteScore, type Grade } from "./securityScore";
 import { query, internalMutation, internalQuery, mutation } from "./_generated/server";
@@ -62,6 +63,7 @@ export const list = query({
   },
   returns: v.array(siteReturnValidator),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     let sites;
     if (args.accountId) {
       sites = await ctx.db
@@ -101,6 +103,7 @@ export const get = query({
   args: { id: v.id("sites") },
   returns: v.union(siteReturnValidator, v.null()),
   handler: async (ctx, args) => {
+    await requireAccess(ctx);
     return await ctx.db.get(args.id);
   },
 });
@@ -121,6 +124,7 @@ export const stats = query({
     wordfenceSites: v.number(),
   }),
   handler: async (ctx) => {
+    await requireAccess(ctx);
     const allSites = await ctx.db.query("sites").collect();
     return {
       total: allSites.length,
@@ -304,6 +308,7 @@ export const removeSite = mutation({
   args: { siteId: v.id("sites") },
   returns: v.null(),
   handler: async (ctx, { siteId }) => {
+    await requireAccess(ctx);
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 

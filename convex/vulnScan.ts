@@ -1,3 +1,4 @@
+import { requireAccess } from "./access";
 /**
  * Vulnerability scanning — uses the WPVulnerability.net API (free, no key needed)
  * to check installed plugins and themes against known CVEs.
@@ -295,7 +296,7 @@ async function recordComponentVulns(
 
 // ─── Scan Action ─────────────────────────────────────────────
 
-export const scanAllSites = action({
+export const scanAllSitesInternal = internalAction({
   args: {
     notify: v.optional(v.boolean()),
   },
@@ -401,6 +402,7 @@ export const rescanSite = action({
     pluginsChecked: number;
     themesChecked: number;
   }> => {
+    await requireAccess(ctx);
     const components = await siteComponents(ctx, args.siteId);
     const unique = uniqueComponents([components]);
     const vulnsByKey = await fetchVulnsFor(unique);
@@ -557,5 +559,21 @@ export const notifySlack = internalAction({
     });
 
     return { notified: unnotified.length };
+  },
+});
+
+export const scanAllSites = action({
+  args: {
+    notify: v.optional(v.boolean()),
+  },
+  returns: v.object({
+    sitesScanned: v.number(),
+    vulnsFound: v.number(),
+    newVulns: v.number(),
+    errors: v.number(),
+  }),
+  handler: async (ctx, args): Promise<{ sitesScanned: number; vulnsFound: number; newVulns: number; errors: number }> => {
+    await requireAccess(ctx);
+    return await ctx.runAction(internal.vulnScan.scanAllSitesInternal, args);
   },
 });
