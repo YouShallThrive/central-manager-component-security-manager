@@ -6,8 +6,13 @@
  * Migrated from Wordfence Intelligence API v2 (deprecated/removed July 2026).
  */
 import { v } from "convex/values";
-import { action, internalAction } from "./_generated/server";
+import {
+  type ActionCtx,
+  action,
+  internalAction,
+} from "./_generated/server";
 import { internal } from "./_generated/api";
+import { requireUser } from "./lib/auth";
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -295,90 +300,110 @@ async function recordComponentVulns(
 
 // ─── Scan Action ─────────────────────────────────────────────
 
-export const scanAllSites = action({
-  args: {
-    notify: v.optional(v.boolean()),
-  },
-  returns: v.object({
-    sitesScanned: v.number(),
-    vulnsFound: v.number(),
-    newVulns: v.number(),
-    errors: v.number(),
-  }),
-  handler: async (ctx, args): Promise<{
-    sitesScanned: number;
-    vulnsFound: number;
-    newVulns: number;
-    errors: number;
-  }> => {
-    // Get all sites and their plugins + themes
-    const sites: Array<{ _id: string; domain: string }> = (await ctx.runQuery(
-      internal.sites.listAll,
-      {},
-    )) as any;
-    if (sites.length === 0) {
-      return { sitesScanned: 0, vulnsFound: 0, newVulns: 0, errors: 0 };
-    }
+type ScanAllSitesResult = {
+  sitesScanned: number;
+  vulnsFound: number;
+  newVulns: number;
+  errors: number;
+};
 
-    const componentsBySite: Map<string, Component[]> = new Map();
-    for (const site of sites) {
-      componentsBySite.set(site._id, await siteComponents(ctx, site._id));
-    }
-    const unique = uniqueComponents([...componentsBySite.values()]);
-    const pluginCount = unique.filter((c) => c.type === "plugin").length;
-    const themeCount = unique.length - pluginCount;
+const scanAllSitesArgs = { notify: v.optional(v.boolean()) };
+const scanAllSitesReturns = v.object({
+  sitesScanned: v.number(),
+  vulnsFound: v.number(),
+  newVulns: v.number(),
+  errors: v.number(),
+});
 
-    const progress = (status: string, phase: string, completed: number, extra = {}) =>
-      ctx.runMutation(internal.settings.setInternal, {
-        key: "vuln_scan_progress",
-        value: JSON.stringify({ status, phase, total: unique.length, completed, ...extra }),
-      });
+async function runScanAllSites(
+  ctx: ActionCtx,
+  args: { notify?: boolean },
+): Promise<ScanAllSitesResult> {
+  // Get all sites and their plugins + themes
+  const sites: Array<{ _id: string; domain: string }> = (await ctx.runQuery(
+    internal.sites.listAll,
+    {},
+  )) as any;
+  if (sites.length === 0) {
+    return { sitesScanned: 0, vulnsFound: 0, newVulns: 0, errors: 0 };
+  }
 
-    await progress("scanning", "Fetching vulnerability data…", 0);
+  const componentsBySite: Map<string, Component[]> = new Map();
+  for (const site of sites) {
+    componentsBySite.set(site._id, await siteComponents(ctx, site._id));
+  }
+  const unique = uniqueComponents([...componentsBySite.values()]);
+  const pluginCount = unique.filter((c) => c.type === "plugin").length;
+  const themeCount = unique.length - pluginCount;
 
-    // Fetch vulnerability data per plugin/theme slug from WPVulnerability.net
-    const vulnsByKey = await fetchVulnsFor(unique, (completed) =>
-      progress("scanning", "Checking plugins and themes…", completed),
-    );
-
-    // Match vulnerabilities to installed plugins and themes on each site
-    let vulnsFound = 0;
-    let newVulns = 0;
-    let errors = 0;
-
-    for (const [siteId, components] of componentsBySite) {
-      for (const c of components) {
-        const r = await recordComponentVulns(ctx, siteId, c, vulnsByKey);
-        vulnsFound += r.found;
-        newVulns += r.added;
-        errors += r.errors;
-      }
-      // Auto-resolve patched vulnerabilities
-      try {
-        await ctx.runMutation(internal.vulnerabilities.autoResolvePatched, {
-          siteId: siteId as any,
-        });
-      } catch {
-        // non-critical
-      }
-    }
-
-    await progress("done", "Complete", unique.length, { vulnsFound, newVulns });
-
-    // Log
-    await ctx.runMutation(internal.actionLogs.add, {
-      action: "vuln_scan",
-      details: `Vulnerability scan: ${pluginCount} plugins and ${themeCount} themes checked, ${vulnsFound} vulnerabilities found (${newVulns} new)`,
-      status: newVulns > 0 ? "error" : "success",
+  const progress = (status: string, phase: string, completed: number, extra = {}) =>
+    ctx.runMutation(internal.settings.setInternal, {
+      key: "vuln_scan_progress",
+      value: JSON.stringify({ status, phase, total: unique.length, completed, ...extra }),
     });
 
-    // If notify=true (e.g. from cron), schedule Slack notification automatically
-    if (args.notify) {
-      await ctx.scheduler.runAfter(0, internal.vulnScan.notifySlack, {});
-    }
+  await progress("scanning", "Fetching vulnerability data…", 0);
 
-    return { sitesScanned: sites.length, vulnsFound, newVulns, errors };
+  // Fetch vulnerability data per plugin/theme slug from WPVulnerability.net
+  const vulnsByKey = await fetchVulnsFor(unique, (completed) =>
+    progress("scanning", "Checking plugins and themes…", completed),
+  );
+
+  // Match vulnerabilities to installed plugins and themes on each site
+  let vulnsFound = 0;
+  let newVulns = 0;
+  let errors = 0;
+
+  for (const [siteId, components] of componentsBySite) {
+    for (const c of components) {
+      const r = await recordComponentVulns(ctx, siteId, c, vulnsByKey);
+      vulnsFound += r.found;
+      newVulns += r.added;
+      errors += r.errors;
+    }
+    // Auto-resolve patched vulnerabilities
+    try {
+      await ctx.runMutation(internal.vulnerabilities.autoResolvePatched, {
+        siteId: siteId as any,
+      });
+    } catch {
+      // non-critical
+    }
+  }
+
+  await progress("done", "Complete", unique.length, { vulnsFound, newVulns });
+
+  // Log
+  await ctx.runMutation(internal.actionLogs.add, {
+    action: "vuln_scan",
+    details: `Vulnerability scan: ${pluginCount} plugins and ${themeCount} themes checked, ${vulnsFound} vulnerabilities found (${newVulns} new)`,
+    status: newVulns > 0 ? "error" : "success",
+  });
+
+  // If notify=true (e.g. from cron), schedule Slack notification automatically
+  if (args.notify) {
+    await ctx.scheduler.runAfter(0, internal.vulnScan.notifySlack, {});
+  }
+
+  return { sitesScanned: sites.length, vulnsFound, newVulns, errors };
+}
+
+/** Vulnerabilities page "Scan all" button. Signed-in users only. */
+export const scanAllSites = action({
+  args: scanAllSitesArgs,
+  returns: scanAllSitesReturns,
+  handler: async (ctx, args): Promise<ScanAllSitesResult> => {
+    await requireUser(ctx);
+    return await runScanAllSites(ctx, args);
   },
+});
+
+/** Same scan for the daily cron and the /api/admin/vuln-scan route. */
+export const scanAllSitesInternal = internalAction({
+  args: scanAllSitesArgs,
+  returns: scanAllSitesReturns,
+  handler: (ctx, args): Promise<ScanAllSitesResult> =>
+    runScanAllSites(ctx, args),
 });
 
 // ─── Single-Site Rescan Action ───────────────────────────────
@@ -401,6 +426,7 @@ export const rescanSite = action({
     pluginsChecked: number;
     themesChecked: number;
   }> => {
+    await requireUser(ctx);
     const components = await siteComponents(ctx, args.siteId);
     const unique = uniqueComponents([components]);
     const vulnsByKey = await fetchVulnsFor(unique);

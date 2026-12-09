@@ -7,7 +7,12 @@ import { parseVersionPhp } from "./wpCore";
  * analyze security posture.
  */
 import { v } from "convex/values";
-import { action, internalAction } from "./_generated/server";
+import {
+  type ActionCtx,
+  action,
+  internalAction,
+} from "./_generated/server";
+import { requireUser } from "./lib/auth";
 import { internal } from "./_generated/api";
 
 const ROCKET_API_BASE = "https://api.rocket.net/v1";
@@ -504,56 +509,79 @@ async function scanSiteSecurity(
 
 // ─── Public Actions ──────────────────────────────────────────
 
+type SyncEverythingResult = {
+  sitesSynced: number;
+  sitesScanned: number;
+  errors: number;
+};
+
+const syncEverythingReturns = v.object({
+  sitesSynced: v.number(),
+  sitesScanned: v.number(),
+  errors: v.number(),
+});
+
+async function runSyncEverything(
+  ctx: ActionCtx,
+): Promise<SyncEverythingResult> {
+  // Pull latest credentials from Server Management first
+  const credResult = await ctx.runAction(internal.credentialSync.pullFromServerManagement, {});
+  if (credResult.error) {
+    console.warn("Credential sync warning:", credResult.error);
+  }
+
+  const accounts = await ctx.runQuery(internal.rocketAccounts.listAll, {});
+
+  if (accounts.length === 0) {
+    throw new Error("No Rocket.net accounts found. Add API credentials in Server Management.");
+  }
+
+  let totalSynced = 0;
+  let totalScanned = 0;
+  let totalErrors = 0;
+
+  for (const account of accounts) {
+    if (!account.apiToken) continue;
+    try {
+      const result = await doFullSync(ctx, account.apiToken, account._id as string);
+      totalSynced += result.sitesSynced;
+      totalScanned += result.sitesScanned;
+      totalErrors += result.errors;
+    } catch (e) {
+      totalErrors++;
+      const errMsg = e instanceof Error ? e.message : String(e);
+      const status = errMsg.includes("expired") || errMsg.includes("invalid") ? "expired" : "error";
+      await ctx.runMutation(internal.rocketAccounts.updateAfterSync, {
+        id: account._id,
+        siteCount: account.siteCount ?? 0,
+        status: status as any,
+        lastError: errMsg,
+      });
+    }
+  }
+
+  // PHP version is not in Rocket's site list — it needs one settings call
+  // per site, so the sweep runs as a background job after the main sync.
+  await ctx.scheduler.runAfter(0, internal.phpVersions.syncBatch, { offset: 0 });
+
+  return { sitesSynced: totalSynced, sitesScanned: totalScanned, errors: totalErrors };
+}
+
+/** Dashboard / Servers "Sync" button. Signed-in users only. */
 export const syncEverything = action({
   args: {},
-  returns: v.object({
-    sitesSynced: v.number(),
-    sitesScanned: v.number(),
-    errors: v.number(),
-  }),
-  handler: async (ctx) => {
-    // Pull latest credentials from Server Management first
-    const credResult = await ctx.runAction(internal.credentialSync.pullFromServerManagement, {});
-    if (credResult.error) {
-      console.warn("Credential sync warning:", credResult.error);
-    }
-
-    const accounts = await ctx.runQuery(internal.rocketAccounts.listAll, {});
-
-    if (accounts.length === 0) {
-      throw new Error("No Rocket.net accounts found. Add API credentials in Server Management.");
-    }
-
-    let totalSynced = 0;
-    let totalScanned = 0;
-    let totalErrors = 0;
-
-    for (const account of accounts) {
-      if (!account.apiToken) continue;
-      try {
-        const result = await doFullSync(ctx, account.apiToken, account._id as string);
-        totalSynced += result.sitesSynced;
-        totalScanned += result.sitesScanned;
-        totalErrors += result.errors;
-      } catch (e) {
-        totalErrors++;
-        const errMsg = e instanceof Error ? e.message : String(e);
-        const status = errMsg.includes("expired") || errMsg.includes("invalid") ? "expired" : "error";
-        await ctx.runMutation(internal.rocketAccounts.updateAfterSync, {
-          id: account._id,
-          siteCount: account.siteCount ?? 0,
-          status: status as any,
-          lastError: errMsg,
-        });
-      }
-    }
-
-    // PHP version is not in Rocket's site list — it needs one settings call
-    // per site, so the sweep runs as a background job after the main sync.
-    await ctx.scheduler.runAfter(0, internal.phpVersions.syncBatch, { offset: 0 });
-
-    return { sitesSynced: totalSynced, sitesScanned: totalScanned, errors: totalErrors };
+  returns: syncEverythingReturns,
+  handler: async (ctx): Promise<SyncEverythingResult> => {
+    await requireUser(ctx);
+    return await runSyncEverything(ctx);
   },
+});
+
+/** Same sync for the daily cron, which runs without a user identity. */
+export const syncEverythingInternal = internalAction({
+  args: {},
+  returns: syncEverythingReturns,
+  handler: (ctx): Promise<SyncEverythingResult> => runSyncEverything(ctx),
 });
 
 async function doFullSync(
@@ -704,8 +732,9 @@ const BATCH_SIZE = 30;
 /**
  * Phase 1: Sync sites from Rocket.net — no security scanning.
  * Fast enough to complete within 10 min even with 400+ sites.
+ * Internal: only the shared-secret /api/admin/full-scan route calls it.
  */
-export const syncSitesOnly = action({
+export const syncSitesOnly = internalAction({
   args: {},
   returns: v.object({ sitesSynced: v.number(), errors: v.number() }),
   handler: async (ctx) => {

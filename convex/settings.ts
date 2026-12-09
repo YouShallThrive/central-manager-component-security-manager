@@ -1,18 +1,10 @@
 import { v } from "convex/values";
 import { query, internalMutation, internalQuery } from "./_generated/server";
+import { requireUser } from "./lib/auth";
 
-export const get = query({
-  args: { key: v.string() },
-  returns: v.union(v.string(), v.null()),
-  handler: async (ctx, args) => {
-    const row = await ctx.db
-      .query("settings")
-      .withIndex("by_key", (q) => q.eq("key", args.key))
-      .unique();
-    return row?.value ?? null;
-  },
-});
-
+// There is deliberately no public `get`: the settings table holds secrets
+// (e.g. the SSO shared secret and Slack webhook). Server code reads it via
+// getInternal; the dashboard only needs the two progress queries below.
 export const getInternal = internalQuery({
   args: { key: v.string() },
   returns: v.union(v.string(), v.null()),
@@ -56,6 +48,7 @@ export const getVulnScanProgress = query({
     v.null(),
   ),
   handler: async (ctx) => {
+    await requireUser(ctx);
     const row = await ctx.db
       .query("settings")
       .withIndex("by_key", (q) => q.eq("key", "vuln_scan_progress"))
@@ -84,6 +77,7 @@ export const getSyncProgress = query({
     v.null(),
   ),
   handler: async (ctx) => {
+    await requireUser(ctx);
     const row = await ctx.db
       .query("settings")
       .withIndex("by_key", (q) => q.eq("key", "sync_progress"))

@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation, query } from "./_generated/server";
+import { requireUser } from "./lib/auth";
 
 export const list = query({
   args: {
@@ -21,6 +22,7 @@ export const list = query({
     }),
   ),
   handler: async (ctx, args) => {
+    await requireUser(ctx);
     let q;
     if (args.siteId) {
       q = ctx.db
@@ -79,6 +81,7 @@ export const listEnriched = query({
     }),
   ),
   handler: async (ctx, args) => {
+    await requireUser(ctx);
     const logs = await ctx.db.query("actionLogs").order("desc").collect();
     const batch = logs.slice(0, args.limit ?? 200);
 
