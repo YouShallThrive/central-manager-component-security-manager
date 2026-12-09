@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { query, internalMutation } from "./_generated/server";
+import { requireUser } from "./lib/auth";
 
 export const listBySite = query({
   args: { siteId: v.id("sites") },
@@ -14,6 +15,7 @@ export const listBySite = query({
     }),
   ),
   handler: async (ctx, args) => {
+    await requireUser(ctx);
     return await ctx.db
       .query("siteMuPlugins")
       .withIndex("by_site", (q) => q.eq("siteId", args.siteId))

@@ -11,6 +11,7 @@ import {
   internalMutation,
   internalQuery,
 } from "./_generated/server";
+import { requireUser } from "./lib/auth";
 
 const severityValidator = v.union(
   v.literal("critical"),
@@ -57,6 +58,7 @@ export const list = query({
   },
   returns: v.array(vulnReturnValidator),
   handler: async (ctx, args) => {
+    await requireUser(ctx);
     let vulns;
 
     if (args.siteId) {
@@ -132,6 +134,7 @@ export const stats = query({
     updateAvailable: v.number(),
   }),
   handler: async (ctx) => {
+    await requireUser(ctx);
     const all = await ctx.db.query("vulnerabilities").collect();
     const openVulns = all.filter((v) => v.status === "open");
     const siteIds = new Set(openVulns.map((v) => v.siteId));
@@ -154,6 +157,7 @@ export const bySite = query({
   args: { siteId: v.id("sites") },
   returns: v.array(vulnReturnValidator),
   handler: async (ctx, args) => {
+    await requireUser(ctx);
     const vulns = await ctx.db
       .query("vulnerabilities")
       .withIndex("by_site", (q) => q.eq("siteId", args.siteId))

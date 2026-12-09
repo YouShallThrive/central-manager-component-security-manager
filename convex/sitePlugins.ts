@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { query, internalMutation, internalQuery } from "./_generated/server";
+import { requireUser } from "./lib/auth";
 
 const categoryValidator = v.optional(
   v.union(
@@ -35,6 +36,7 @@ export const listBySite = query({
     }),
   ),
   handler: async (ctx, args) => {
+    await requireUser(ctx);
     return await ctx.db
       .query("sitePlugins")
       .withIndex("by_site", (q) => q.eq("siteId", args.siteId))

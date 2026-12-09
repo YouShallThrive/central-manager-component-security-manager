@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { getFunctionName } from "convex/server";
-import { notifySlack, scanAllSites } from "../convex/vulnScan";
+import {
+  notifySlack,
+  scanAllSites,
+  scanAllSitesInternal,
+} from "../convex/vulnScan";
 
 const originalFetch = globalThis.fetch;
 const originalEnv = { ...process.env };
@@ -61,8 +65,15 @@ function mockDelivery(response: () => Promise<Response>) {
 
 // Exercise registered handlers with fake storage and HTTP only.
 const notify = (ctx: any) => (notifySlack as any)._handler(ctx, {});
+// Cron path: internal variant, no user identity.
 const scan = (ctx: any, notify: boolean) =>
-  (scanAllSites as any)._handler(ctx, { notify });
+  (scanAllSitesInternal as any)._handler(ctx, { notify });
+// UI path: public action, called by a signed-in user.
+const manualScan = (ctx: any) =>
+  (scanAllSites as any)._handler(
+    { ...ctx, auth: { getUserIdentity: async () => ({ subject: "user" }) } },
+    {},
+  );
 
 describe("Slack vulnerability delivery", () => {
   test("missing webhook fails without acknowledging findings", async () => {
@@ -142,7 +153,7 @@ describe("Slack vulnerability delivery", () => {
   });
   test("manual scan without notification flag does not schedule delivery", async () => {
     const f = fixture();
-    await scan(f.ctx, false);
+    await manualScan(f.ctx);
     expect(f.scheduled).toEqual([]);
   });
 });

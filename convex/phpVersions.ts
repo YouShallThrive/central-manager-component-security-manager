@@ -9,6 +9,7 @@
 import { v } from "convex/values";
 import { action, internalAction, internalMutation, internalQuery, query } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { requireUser } from "./lib/auth";
 
 const ROCKET_API_BASE = "https://api.rocket.net/v1";
 const BATCH_SIZE = 20;
@@ -194,6 +195,7 @@ export const summary = query({
     byVersion: v.array(v.object({ version: v.string(), count: v.number() })),
   }),
   handler: async (ctx) => {
+    await requireUser(ctx);
     const sites = await ctx.db.query("sites").collect();
     const counts = new Map<string, number>();
     let known = 0;
