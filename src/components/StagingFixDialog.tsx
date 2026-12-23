@@ -376,7 +376,7 @@ export function StagingFixDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="h-[90vh] w-[90vw] max-h-[90vh] max-w-[90vw] overflow-y-auto">
         {jobId ? (
           <JobView jobId={jobId} />
         ) : (
