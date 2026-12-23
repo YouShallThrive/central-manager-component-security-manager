@@ -276,6 +276,8 @@ export default function DashboardPage() {
   const syncProgress = useQuery(api.settings.getSyncProgress);
   const phpSummary = useQuery(api.phpVersions.summary);
   const latestFixJobId = useQuery(api.stagingFix.latestJobId);
+  const latestFixJob = useQuery(api.stagingFix.job, latestFixJobId ? { jobId: latestFixJobId } : "skip");
+  const isFixing = latestFixJob?.status === "running";
 
   const visibleSites = (() => {
     if (!sites) return sites;
@@ -506,14 +508,15 @@ export default function DashboardPage() {
         <Button
           variant="outline"
           className="gap-2"
-          disabled={selected.size === 0}
+          disabled={selected.size === 0 || isFixing}
           onClick={() => openFix(null)}
         >
           <Wrench className="size-4" />
           Fix on staging{selected.size > 0 ? ` (${selected.size})` : ""}
         </Button>
         {latestFixJobId && (
-          <Button variant="ghost" onClick={() => openFix(latestFixJobId)}>
+          <Button variant="outline" className="gap-2" onClick={() => openFix(latestFixJobId)}>
+            {isFixing && <Loader2 className="size-4 animate-spin" />}
             Last staging fix
           </Button>
         )}

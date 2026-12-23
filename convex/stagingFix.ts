@@ -36,6 +36,7 @@ import {
   internalMutation,
   internalQuery,
   mutation,
+  type MutationCtx,
   type QueryCtx,
   query,
 } from "./_generated/server";
@@ -81,6 +82,8 @@ const RUN_BUDGET_MS = 6 * 60_000;
 const CORE_BUDGET_MS = 5 * 60_000;
 const OUT_OF_TIME =
   "Not run — this site reached the time limit for one run. Re-run Fix on staging to continue.";
+const CANCELLED = "Cancelled before this update started";
+const ACTION_LIMIT_MS = 11 * 60_000;
 const CORE_CMD_FLAGS = "--skip-plugins --skip-themes";
 
 type FixAction = Infer<typeof stagingFixAction>;
@@ -232,6 +235,10 @@ export const start = mutation({
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
 
+    const latest = await ctx.db.query("stagingFixJobs").order("desc").first();
+    if (latest?.status === "running")
+      throw new Error("A staging fix is already running");
+
     const plans = (
       await Promise.all([...new Set(siteIds)].map(id => buildPlan(ctx, id)))
     ).filter(p => p !== null);
@@ -274,6 +281,7 @@ export const job = query({
       _creationTime: v.number(),
       status: v.union(v.literal("running"), v.literal("done")),
       total: v.number(),
+      cancelledAt: v.optional(v.number()),
       finishedAt: v.optional(v.number()),
       items: v.array(
         v.object({
@@ -300,6 +308,7 @@ export const job = query({
       _creationTime: j._creationTime,
       status: j.status,
       total: j.total,
+      cancelledAt: j.cancelledAt,
       finishedAt: j.finishedAt,
       items: items.map(i => ({
         _id: i._id,
@@ -321,6 +330,86 @@ export const latestJobId = query({
     const j = await ctx.db.query("stagingFixJobs").order("desc").first();
     return j?._id ?? null;
   },
+});
+
+async function closeUnresponsive(ctx: MutationCtx, jobId: Id<"stagingFixJobs">) {
+  const items = await ctx.db
+    .query("stagingFixItems")
+    .withIndex("by_job", q => q.eq("jobId", jobId))
+    .collect();
+  let active = 0;
+  for (const i of items) {
+    if (i.status !== "running") continue;
+    if (Date.now() - (i.startedAt ?? 0) < ACTION_LIMIT_MS) {
+      active++;
+      continue;
+    }
+    await ctx.db.patch(i._id, {
+      status: "failed",
+      error: "Stopped responding — check this staging copy",
+      actions: i.actions.map(a =>
+        a.status === "pending"
+          ? { ...a, status: "skipped" as const, note: "Not confirmed" }
+          : a,
+      ),
+      finishedAt: Date.now(),
+    });
+  }
+  if (active === 0) {
+    await ctx.db.patch(jobId, { status: "done", finishedAt: Date.now() });
+  }
+}
+
+export const cancel = mutation({
+  args: { jobId: v.id("stagingFixJobs") },
+  returns: v.null(),
+  handler: async (ctx, { jobId }) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const job = await ctx.db.get(jobId);
+    if (job?.status !== "running" || job.cancelledAt) return null;
+    await ctx.db.patch(jobId, { cancelledAt: Date.now() });
+
+    const queued = await ctx.db
+      .query("stagingFixItems")
+      .withIndex("by_job_and_status", q =>
+        q.eq("jobId", jobId).eq("status", "queued"),
+      )
+      .collect();
+    for (const i of queued) {
+      await ctx.db.patch(i._id, {
+        status: "skipped",
+        error: "Cancelled before it started",
+        finishedAt: Date.now(),
+      });
+    }
+
+    await closeUnresponsive(ctx, jobId);
+    await ctx.scheduler.runAfter(
+      ACTION_LIMIT_MS,
+      internal.stagingFix.closeCancelled,
+      { jobId },
+    );
+    return null;
+  },
+});
+
+export const closeCancelled = internalMutation({
+  args: { jobId: v.id("stagingFixJobs") },
+  returns: v.null(),
+  handler: async (ctx, { jobId }) => {
+    const job = await ctx.db.get(jobId);
+    if (job?.status === "running") await closeUnresponsive(ctx, jobId);
+    return null;
+  },
+});
+
+export const isCancelled = internalQuery({
+  args: { jobId: v.id("stagingFixJobs") },
+  returns: v.boolean(),
+  handler: async (ctx, { jobId }) =>
+    !!(await ctx.db.get(jobId))?.cancelledAt,
 });
 
 export const claimNext = internalMutation({
@@ -426,7 +515,9 @@ export const worker = internalAction({
       });
       if (!site?.apiToken)
         throw new Error("No Rocket.net API token for this site's account");
-      await fixSite(site.apiToken, site, actions, save);
+      await fixSite(site.apiToken, site, actions, save, () =>
+        ctx.runQuery(internal.stagingFix.isCancelled, { jobId }),
+      );
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       for (const a of actions) {
@@ -471,6 +562,7 @@ type RunCtx = {
   parent: StagingParent;
   probe: Probe;
   actions: FixAction[];
+  cancelled: () => Promise<boolean>;
   /** Past this time no new update is requested. */
   deadline: number;
   /** Core only starts before this time. */
@@ -489,6 +581,7 @@ async function fixSite(
   parent: StagingParent,
   actions: FixAction[],
   save: () => Promise<unknown>,
+  cancelled: () => Promise<boolean>,
 ) {
   const startedAt = Date.now();
   if (!parent.stagingSiteId) throw new Error("No staging copy on record");
@@ -507,6 +600,7 @@ async function fixSite(
     return memo.get(key) as Promise<Map<string, RocketItem>>;
   };
   const rc: RunCtx = {
+    cancelled,
     token,
     target,
     parent,
@@ -617,6 +711,11 @@ async function runPass(
     a.prodVersion = prod.get(a.slug)?.version || a.prodVersion;
     a.fromVersion = p.version || a.fromVersion;
     a.name = p.title || a.name;
+    if (await rc.cancelled()) {
+      Object.assign(a, { status: "skipped", note: CANCELLED });
+      await save();
+      continue;
+    }
     if (Date.now() > rc.deadline) {
       Object.assign(a, { status: "skipped", note: OUT_OF_TIME });
       await save();
@@ -865,6 +964,10 @@ async function runCore(rc: RunCtx, a: FixAction, save: () => Promise<unknown>) {
       return;
     }
     a.offered = check.version;
+    if (await rc.cancelled()) {
+      Object.assign(a, { status: "skipped", note: CANCELLED });
+      return;
+    }
     if (Date.now() > rc.coreDeadline) {
       Object.assign(a, { status: "skipped", note: OUT_OF_TIME });
       return;
