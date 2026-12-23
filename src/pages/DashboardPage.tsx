@@ -508,18 +508,15 @@ export default function DashboardPage() {
         <Button
           variant="outline"
           className="gap-2"
-          disabled={selected.size === 0}
+          disabled={selected.size === 0 || isFixing}
           onClick={() => openFix(null)}
         >
-          {isFixing ? (
-            <Loader2 className="size-4 animate-spin" />
-          ) : (
-            <Wrench className="size-4" />
-          )}
+          <Wrench className="size-4" />
           Fix on staging{selected.size > 0 ? ` (${selected.size})` : ""}
         </Button>
         {latestFixJobId && (
-          <Button variant="outline" onClick={() => openFix(latestFixJobId)}>
+          <Button variant="outline" className="gap-2" onClick={() => openFix(latestFixJobId)}>
+            {isFixing && <Loader2 className="size-4 animate-spin" />}
             Last staging fix
           </Button>
         )}

@@ -229,6 +229,7 @@ const schema = defineSchema({
     status: v.union(v.literal("running"), v.literal("done")),
     total: v.number(),
     startedBy: v.optional(v.string()),
+    cancelledAt: v.optional(v.number()),
     finishedAt: v.optional(v.number()),
   }),
 

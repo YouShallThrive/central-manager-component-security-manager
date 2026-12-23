@@ -294,6 +294,23 @@ function PlanView({
 
 function JobView({ jobId }: { jobId: Id<"stagingFixJobs"> }) {
   const job = useQuery(api.stagingFix.job, { jobId });
+  const cancel = useMutation(api.stagingFix.cancel);
+  const running = job?.status === "running";
+  const cancelling = running && !!job?.cancelledAt;
+  const state = cancelling
+    ? "cancelling, waiting for updates already started"
+    : running
+      ? "running"
+      : job?.cancelledAt
+        ? "cancelled"
+        : "finished";
+  const handleCancel = async () => {
+    try {
+      await cancel({ jobId });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to cancel");
+    }
+  };
   const counts = new Map<string, number>();
   for (const i of job?.items ?? [])
     counts.set(i.status, (counts.get(i.status) ?? 0) + 1);
@@ -309,7 +326,7 @@ function JobView({ jobId }: { jobId: Id<"stagingFixJobs"> }) {
         </DialogTitle>
         <DialogDescription>
           {job
-            ? `Started ${new Date(job._creationTime).toLocaleString()} · ${job.status === "running" ? "running" : "finished"}`
+            ? `Started ${new Date(job._creationTime).toLocaleString()} · ${state}`
             : "Loading…"}
         </DialogDescription>
       </DialogHeader>
@@ -357,6 +374,14 @@ function JobView({ jobId }: { jobId: Id<"stagingFixJobs"> }) {
         </p>
       )}
       {job && <CopyReport job={job} />}
+      {running && (
+        <DialogFooter>
+          <Button variant="outline" onClick={handleCancel} disabled={cancelling}>
+            {cancelling && <Loader2 className="size-4 animate-spin" />}
+            {cancelling ? "Cancelling..." : "Cancel"}
+          </Button>
+        </DialogFooter>
+      )}
     </>
   );
 }

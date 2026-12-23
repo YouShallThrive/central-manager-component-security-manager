@@ -38,6 +38,7 @@ export type FixAction = {
 export type ReportJob = {
   _creationTime: number;
   status: "running" | "done";
+  cancelledAt?: number;
   items: {
     domain: string;
     stagingSiteId?: number;
@@ -55,7 +56,7 @@ const indent = (pad: string, label: string, text: string) =>
 /** Plain-text report of a job, for pasting into Asana. */
 export function jobReport(job: ReportJob, when?: string): string {
   const lines = [
-    `Fix on staging — ${when ?? new Date(job._creationTime).toLocaleString()} — ${job.status === "running" ? "running" : "finished"}`,
+    `Fix on staging — ${when ?? new Date(job._creationTime).toLocaleString()} — ${job.status === "running" ? "running" : job.cancelledAt ? "cancelled" : "finished"}`,
   ];
   for (const i of job.items) {
     lines.push(
