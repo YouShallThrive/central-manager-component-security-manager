@@ -111,6 +111,9 @@ const schema = defineSchema({
     openVulnHigh: v.optional(v.number()),
     openVulnMedium: v.optional(v.number()),
     openVulnLow: v.optional(v.number()),
+    openVulnFixable: v.optional(v.number()),
+    patchedVulnCount: v.optional(v.number()),
+    dismissedVulnCount: v.optional(v.number()),
     activeSecurityPlugins: v.optional(v.number()),
     totalPlugins: v.optional(v.number()),
     pluginsNeedingUpdate: v.optional(v.number()),
@@ -215,7 +218,9 @@ const schema = defineSchema({
   })
     .index("by_site", ["siteId"])
     .index("by_site_plugin", ["siteId", "pluginSlug"])
-    .index("by_status", ["status"])
+    .index("by_site_status", ["siteId", "status"])
+    .index("by_status_severity", ["status", "severity"])
+    .index("by_status_notified", ["status", "slackNotified"])
     .index("by_severity", ["severity"]),
 
   // App settings

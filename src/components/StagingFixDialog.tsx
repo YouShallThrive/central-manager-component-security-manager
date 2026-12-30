@@ -1,6 +1,7 @@
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, useQueries, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { Check, Copy, Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -223,7 +224,27 @@ function PlanView({
   onStarted: (jobId: Id<"stagingFixJobs">) => void;
   onCancel: () => void;
 }) {
-  const plans = useQuery(api.stagingFix.plan, { siteIds });
+  // One query per site: a single query for many sites exceeds Convex's time limit
+  const key = siteIds.join();
+  const queries = useMemo(
+    () =>
+      Object.fromEntries(
+        (key ? (key.split(",") as Id<"sites">[]) : []).map(id => [
+          id,
+          { query: api.stagingFix.plan, args: { siteIds: [id] } },
+        ]),
+      ),
+    [key],
+  );
+  const results = useQueries(queries);
+  const loaded = siteIds.map(
+    id => results[id] as FunctionReturnType<typeof api.stagingFix.plan> | Error | undefined,
+  );
+  const failed = loaded.find(r => r instanceof Error);
+  if (failed) throw failed;
+  const plans = loaded.every(r => r !== undefined)
+    ? loaded.flatMap(r => r as Exclude<typeof r, Error | undefined>)
+    : undefined;
   const start = useMutation(api.stagingFix.start);
   const [starting, setStarting] = useState(false);
   const runnable = plans?.filter(p => !p.skipReason) ?? [];

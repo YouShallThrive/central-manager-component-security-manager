@@ -59,63 +59,58 @@ export const list = query({
   returns: v.array(vulnReturnValidator),
   handler: async (ctx, args) => {
     await requireUser(ctx);
-    let vulns;
+    const status =
+      args.status === "open" ||
+      args.status === "patched" ||
+      args.status === "dismissed"
+        ? args.status
+        : undefined;
+    const severity =
+      args.severity === "critical" ||
+      args.severity === "high" ||
+      args.severity === "medium" ||
+      args.severity === "low"
+        ? args.severity
+        : undefined;
+    const limit = args.limit ?? 500;
 
     if (args.siteId) {
-      vulns = await ctx.db
+      let vulns = await ctx.db
         .query("vulnerabilities")
         .withIndex("by_site", (q) => q.eq("siteId", args.siteId!))
         .collect();
-    } else if (
-      args.status &&
-      (args.status === "open" ||
-        args.status === "patched" ||
-        args.status === "dismissed")
-    ) {
-      vulns = await ctx.db
-        .query("vulnerabilities")
-        .withIndex("by_status", (q) =>
-          q.eq("status", args.status as "open" | "patched" | "dismissed"),
-        )
-        .collect();
-    } else {
-      vulns = await ctx.db.query("vulnerabilities").collect();
+      if (severity) vulns = vulns.filter((v) => v.severity === severity);
+      if (args.status && args.status !== "all") {
+        vulns = vulns.filter((v) => v.status === args.status);
+      }
+      const severityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
+      vulns.sort(
+        (a, b) =>
+          severityOrder[a.severity] - severityOrder[b.severity] ||
+          b._creationTime - a._creationTime,
+      );
+      return vulns.slice(0, limit);
     }
 
-    if (
-      args.severity &&
-      args.severity !== "all" &&
-      (args.severity === "critical" ||
-        args.severity === "high" ||
-        args.severity === "medium" ||
-        args.severity === "low")
-    ) {
-      vulns = vulns.filter((v) => v.severity === args.severity);
+    // Severity by severity (critical first), newest first, reading only `limit` rows
+    const severities = severity
+      ? [severity]
+      : (["critical", "high", "medium", "low"] as const);
+    const vulns = [];
+    for (const level of severities) {
+      if (vulns.length >= limit) break;
+      const rows = status
+        ? ctx.db
+            .query("vulnerabilities")
+            .withIndex("by_status_severity", (q) =>
+              q.eq("status", status).eq("severity", level),
+            )
+        : ctx.db
+            .query("vulnerabilities")
+            .withIndex("by_severity", (q) => q.eq("severity", level));
+      vulns.push(...(await rows.order("desc").take(limit - vulns.length)));
     }
-
-    if (
-      args.status &&
-      args.status !== "all" &&
-      !args.siteId &&
-      (args.status === "open" ||
-        args.status === "patched" ||
-        args.status === "dismissed")
-    ) {
-      // Already filtered by index above
-    } else if (args.status && args.status !== "all" && args.siteId) {
-      vulns = vulns.filter((v) => v.status === args.status);
-    }
-
-    // Sort by severity (critical first), then by creation time
-    const severityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
-    vulns.sort((a, b) => {
-      const sa = severityOrder[a.severity] ?? 4;
-      const sb = severityOrder[b.severity] ?? 4;
-      if (sa !== sb) return sa - sb;
-      return b._creationTime - a._creationTime;
-    });
-
-    return vulns.slice(0, args.limit ?? 500);
+    return vulns;
   },
 });
 
@@ -135,21 +130,40 @@ export const stats = query({
   }),
   handler: async (ctx) => {
     await requireUser(ctx);
-    const all = await ctx.db.query("vulnerabilities").collect();
-    const openVulns = all.filter((v) => v.status === "open");
-    const siteIds = new Set(openVulns.map((v) => v.siteId));
-    return {
-      total: all.length,
-      open: openVulns.length,
-      critical: openVulns.filter((v) => v.severity === "critical").length,
-      high: openVulns.filter((v) => v.severity === "high").length,
-      medium: openVulns.filter((v) => v.severity === "medium").length,
-      low: openVulns.filter((v) => v.severity === "low").length,
-      patched: all.filter((v) => v.status === "patched").length,
-      dismissed: all.filter((v) => v.status === "dismissed").length,
-      affectedSites: siteIds.size,
-      updateAvailable: openVulns.filter((v) => v.fixedInVersion).length,
+    // Totals come from the per-site counts kept by recalcSiteScore
+    const sites = await ctx.db.query("sites").collect();
+    const totals = {
+      total: 0,
+      open: 0,
+      critical: 0,
+      high: 0,
+      medium: 0,
+      low: 0,
+      patched: 0,
+      dismissed: 0,
+      affectedSites: 0,
+      updateAvailable: 0,
     };
+    for (const s of sites) {
+      const critical = s.openVulnCritical ?? 0;
+      const high = s.openVulnHigh ?? 0;
+      const medium = s.openVulnMedium ?? 0;
+      const low = s.openVulnLow ?? 0;
+      const open = critical + high + medium + low;
+      const patched = s.patchedVulnCount ?? 0;
+      const dismissed = s.dismissedVulnCount ?? 0;
+      totals.total += open + patched + dismissed;
+      totals.open += open;
+      totals.critical += critical;
+      totals.high += high;
+      totals.medium += medium;
+      totals.low += low;
+      totals.patched += patched;
+      totals.dismissed += dismissed;
+      totals.updateAvailable += s.openVulnFixable ?? 0;
+      if (open > 0) totals.affectedSites++;
+    }
+    return totals;
   },
 });
 
@@ -342,11 +356,12 @@ export const listUnnotified = internalQuery({
   args: {},
   returns: v.array(vulnReturnValidator),
   handler: async (ctx) => {
-    const all = await ctx.db
+    return await ctx.db
       .query("vulnerabilities")
-      .withIndex("by_status", (q) => q.eq("status", "open"))
+      .withIndex("by_status_notified", (q) =>
+        q.eq("status", "open").eq("slackNotified", false),
+      )
       .collect();
-    return all.filter((v) => !v.slackNotified);
   },
 });
 

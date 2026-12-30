@@ -227,8 +227,8 @@ http.route({
     if (request.headers.get("Authorization") !== `Bearer ${secret}`) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 403, headers: { "Content-Type": "application/json" } });
     }
-    const result = await ctx.runMutation(internal.securityScore.recalcAll, {});
-    return new Response(JSON.stringify({ status: "ok", ...result }), { status: 200, headers: { "Content-Type": "application/json" } });
+    await ctx.runMutation(internal.securityScore.recalcAll, {});
+    return new Response(JSON.stringify({ status: "started" }), { status: 200, headers: { "Content-Type": "application/json" } });
   }),
 });
 
