@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 
@@ -61,20 +62,30 @@ export function calculateSecurityScore(f: ScoreFeatures, vulns: VulnCounts) {
   return { score, grade, baseScore: base, vulnPenalty, gradeCap };
 }
 
-export async function countOpenVulns(ctx: MutationCtx, siteId: Id<"sites">): Promise<VulnCounts> {
-  const counts: VulnCounts = { critical: 0, high: 0, medium: 0, low: 0 };
+export async function countVulns(ctx: MutationCtx, siteId: Id<"sites">) {
+  const open: VulnCounts = { critical: 0, high: 0, medium: 0, low: 0 };
+  let fixable = 0;
+  let patched = 0;
+  let dismissed = 0;
   const vulns = await ctx.db
     .query("vulnerabilities")
     .withIndex("by_site", (q) => q.eq("siteId", siteId))
     .collect();
-  for (const x of vulns) if (x.status === "open") counts[x.severity]++;
-  return counts;
+  for (const x of vulns) {
+    if (x.status === "patched") patched++;
+    else if (x.status === "dismissed") dismissed++;
+    else {
+      open[x.severity]++;
+      if (x.fixedInVersion) fixable++;
+    }
+  }
+  return { open, fixable, patched, dismissed };
 }
 
 export async function recalcSiteScore(ctx: MutationCtx, siteId: Id<"sites">) {
   const site = await ctx.db.get(siteId);
   if (!site) return null;
-  const counts = await countOpenVulns(ctx, siteId);
+  const { open: counts, fixable, patched, dismissed } = await countVulns(ctx, siteId);
   const r = calculateSecurityScore(site, counts);
   await ctx.db.patch(siteId, {
     securityScore: r.score,
@@ -86,6 +97,9 @@ export async function recalcSiteScore(ctx: MutationCtx, siteId: Id<"sites">) {
     openVulnHigh: counts.high,
     openVulnMedium: counts.medium,
     openVulnLow: counts.low,
+    openVulnFixable: fixable,
+    patchedVulnCount: patched,
+    dismissedVulnCount: dismissed,
   });
   return r;
 }
@@ -100,15 +114,16 @@ export const recalcSite = internalMutation({
 });
 
 export const recalcAll = internalMutation({
-  args: {},
-  returns: v.object({ sites: v.number(), changed: v.number() }),
-  handler: async (ctx) => {
-    const sites = await ctx.db.query("sites").collect();
-    let changed = 0;
-    for (const s of sites) {
-      const r = await recalcSiteScore(ctx, s._id);
-      if (r && (r.score !== s.securityScore || r.grade !== s.securityGrade)) changed++;
+  args: { cursor: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { cursor }) => {
+    const { page, isDone, continueCursor } = await ctx.db
+      .query("sites")
+      .paginate({ numItems: 1, cursor: cursor ?? null });
+    for (const s of page) await recalcSiteScore(ctx, s._id);
+    if (!isDone) {
+      await ctx.scheduler.runAfter(0, internal.securityScore.recalcAll, { cursor: continueCursor });
     }
-    return { sites: sites.length, changed };
+    return null;
   },
 });

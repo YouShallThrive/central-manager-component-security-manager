@@ -30,7 +30,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalAction,
   internalMutation,
@@ -90,6 +90,12 @@ type FixAction = Infer<typeof stagingFixAction>;
 
 // ─── Dry-run plan ────────────────────────────────────────────
 
+function skipReasonFor(site: Doc<"sites">) {
+  if (!site.stagingSiteId) return "No staging copy on Rocket.net";
+  if (site.rocketStatus === "missing") return "Site is missing from Rocket.net";
+  return undefined;
+}
+
 async function buildPlan(ctx: QueryCtx, siteId: Id<"sites">) {
   const site = await ctx.db.get(siteId);
   if (!site) return null;
@@ -97,7 +103,9 @@ async function buildPlan(ctx: QueryCtx, siteId: Id<"sites">) {
   const [vulns, plugins, themes] = await Promise.all([
     ctx.db
       .query("vulnerabilities")
-      .withIndex("by_site", q => q.eq("siteId", siteId))
+      .withIndex("by_site_status", q =>
+        q.eq("siteId", siteId).eq("status", "open"),
+      )
       .collect(),
     ctx.db
       .query("sitePlugins")
@@ -143,7 +151,6 @@ async function buildPlan(ctx: QueryCtx, siteId: Id<"sites">) {
     ...themes.map(t => [`update_theme:${t.slug}`, t.displayName] as const),
   ]);
   for (const x of vulns) {
-    if (x.status !== "open") continue;
     const kind = x.componentType === "theme" ? "update_theme" : "update_plugin";
     const key = `${kind}:${x.pluginSlug}`;
     const a: FixAction = byKey.get(key) ?? {
@@ -191,17 +198,11 @@ async function buildPlan(ctx: QueryCtx, siteId: Id<"sites">) {
   }
   const actions = orderActions([...byKey.values()]);
 
-  const skipReason = !site.stagingSiteId
-    ? "No staging copy on Rocket.net"
-    : site.rocketStatus === "missing"
-      ? "Site is missing from Rocket.net"
-      : undefined;
-
   return {
     siteId,
     domain: site.domain,
     stagingSiteId: site.stagingSiteId,
-    skipReason,
+    skipReason: skipReasonFor(site),
     actions,
   };
 }
@@ -239,27 +240,29 @@ export const start = mutation({
     if (latest?.status === "running")
       throw new Error("A staging fix is already running");
 
-    const plans = (
-      await Promise.all([...new Set(siteIds)].map(id => buildPlan(ctx, id)))
-    ).filter(p => p !== null);
+    // Only the site records are read here; each plan is built in claimNext
+    const sites = (
+      await Promise.all([...new Set(siteIds)].map(id => ctx.db.get(id)))
+    ).filter(s => s !== null);
     const jobId = await ctx.db.insert("stagingFixJobs", {
       status: "running",
-      total: plans.length,
+      total: sites.length,
       startedBy: userId,
     });
 
     let queued = 0;
-    for (const p of plans) {
+    for (const site of sites) {
+      const skipReason = skipReasonFor(site);
       await ctx.db.insert("stagingFixItems", {
         jobId,
-        siteId: p.siteId,
-        domain: p.domain,
-        stagingSiteId: p.stagingSiteId,
-        status: p.skipReason ? "skipped" : "queued",
-        error: p.skipReason,
-        actions: p.actions,
+        siteId: site._id,
+        domain: site.domain,
+        stagingSiteId: site.stagingSiteId,
+        status: skipReason ? "skipped" : "queued",
+        error: skipReason,
+        actions: [],
       });
-      if (!p.skipReason) queued++;
+      if (!skipReason) queued++;
     }
 
     if (queued === 0) {
@@ -422,8 +425,13 @@ export const claimNext = internalMutation({
       )
       .first();
     if (!item) return null;
-    await ctx.db.patch(item._id, { status: "running", startedAt: Date.now() });
-    return item;
+    const actions = (await buildPlan(ctx, item.siteId))?.actions ?? [];
+    await ctx.db.patch(item._id, {
+      status: "running",
+      startedAt: Date.now(),
+      actions,
+    });
+    return { ...item, actions };
   },
 });
 
