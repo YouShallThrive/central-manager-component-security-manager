@@ -2,7 +2,7 @@ import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-export const runTarget = v.union(v.literal("staging"), v.literal("live"));
+export const runTarget = v.union(v.literal("staging"), v.literal("production"));
 
 export const stagingFixStatus = v.union(
   v.literal("queued"),
@@ -231,7 +231,7 @@ const schema = defineSchema({
     value: v.string(),
   }).index("by_key", ["key"]),
 
-  // Bulk "process on staging / live" runs
+  // Bulk "process on staging / production" runs
   stagingFixJobs: defineTable({
     // Unset means staging
     target: v.optional(runTarget),
@@ -250,7 +250,7 @@ const schema = defineSchema({
     status: stagingFixStatus,
     error: v.optional(v.string()),
     actions: v.array(stagingFixAction),
-    // What a running item is waiting on (live backup)
+    // What a running item is waiting on (production backup)
     phase: v.optional(v.string()),
     startedAt: v.optional(v.number()),
     finishedAt: v.optional(v.number()),

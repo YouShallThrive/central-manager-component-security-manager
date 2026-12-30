@@ -13,7 +13,7 @@ const ACTION_LABELS: Record<string, string> = {
   scan_error: "Scan Error",
   php_version_sync: "PHP Version Sync",
   staging_fix: "Process on Staging",
-  live_process: "Process on Live",
+  production_process: "Process on Production",
 };
 
 export default function ActivityPage() {

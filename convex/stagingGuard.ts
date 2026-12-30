@@ -24,13 +24,13 @@ export const isStagingDomain = (domain: unknown): boolean => {
 };
 
 export type StagingTarget = {
-  // Live GET /sites/{id} of the site about to be written to
+  // Production GET /sites/{id} of the site about to be written to
   id: unknown;
   domain: unknown;
   production: unknown; // staging sites carry their parent's id here
 };
 
-export type Mode = "staging" | "live";
+export type Mode = "staging" | "production";
 
 export type StagingParent = {
   rocketSiteId: number;
@@ -65,7 +65,7 @@ export function assertStagingTarget(
   return target.id as number;
 }
 
-export function assertLiveTarget(
+export function assertProductionTarget(
   target: StagingTarget,
   parent: StagingParent,
 ): number {
@@ -75,7 +75,7 @@ export function assertLiveTarget(
   if (typeof target.id !== "number" || target.id <= 0)
     fail("target site id is missing");
   if (target.id !== parent.rocketSiteId)
-    fail(`target ${target.id} is not the live site ${parent.rocketSiteId}`);
+    fail(`target ${target.id} is not the production site ${parent.rocketSiteId}`);
   if (target.id === parent.stagingSiteId) fail("target is the staging copy");
   if (typeof target.domain !== "string" || !target.domain.trim())
     fail("target domain is missing");
@@ -86,13 +86,13 @@ export function assertLiveTarget(
   return target.id as number;
 }
 
-/** The guard for the run's mode; only an explicit "live" run may write live. */
+/** The guard for the run's mode; only an explicit "production" run may write to production. */
 export const assertWriteTarget = (
   target: StagingTarget,
   parent: StagingParent,
 ): number =>
-  parent.mode === "live"
-    ? assertLiveTarget(target, parent)
+  parent.mode === "production"
+    ? assertProductionTarget(target, parent)
     : assertStagingTarget(target, parent);
 
 // WP-CLI commands a run may send to a staging copy's /wpcli

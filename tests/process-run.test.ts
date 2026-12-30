@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { liveWording } from "../convex/fixSections";
+import { productionWording } from "../convex/fixSections";
 import { assertWriteTarget, type StagingParent } from "../convex/stagingGuard";
 import { filterSites, sortSites } from "../src/lib/siteList";
 
 const site: StagingParent = { rocketSiteId: 100, stagingSiteId: 200 };
-const liveTarget = { id: 100, domain: "example.com", production: undefined };
+const productionTarget = { id: 100, domain: "example.com", production: undefined };
 const stagingTarget = {
   id: 200,
   domain: "abc-staging.wpdns.site",
@@ -14,37 +14,37 @@ const stagingTarget = {
 describe("write guard", () => {
   test("a run without a mode can only write to staging", () => {
     expect(assertWriteTarget(stagingTarget, site)).toBe(200);
-    expect(() => assertWriteTarget(liveTarget, site)).toThrow("Refusing");
+    expect(() => assertWriteTarget(productionTarget, site)).toThrow("Refusing");
   });
 
-  test("a live run can only write to the live site", () => {
-    const live: StagingParent = { ...site, mode: "live" };
-    expect(assertWriteTarget(liveTarget, live)).toBe(100);
+  test("a production run can only write to the production site", () => {
+    const production: StagingParent = { ...site, mode: "production" };
+    expect(assertWriteTarget(productionTarget, production)).toBe(100);
     for (const bad of [
       stagingTarget,
-      { ...liveTarget, id: 101 },
-      { ...liveTarget, domain: "abc-staging.onrocket.site" },
-      { ...liveTarget, domain: undefined },
-      { ...liveTarget, production: 99 },
+      { ...productionTarget, id: 101 },
+      { ...productionTarget, domain: "abc-staging.onrocket.site" },
+      { ...productionTarget, domain: undefined },
+      { ...productionTarget, production: 99 },
     ]) {
-      expect(() => assertWriteTarget(bad, live)).toThrow("Refusing");
+      expect(() => assertWriteTarget(bad, production)).toThrow("Refusing");
     }
   });
 });
 
-describe("live wording", () => {
-  test("staging messages are reworded for a live run", () => {
-    expect(liveWording("Not installed on staging")).toBe(
-      "Not installed on the live site",
+describe("production wording", () => {
+  test("staging messages are reworded for a production run", () => {
+    expect(productionWording("Not installed on staging")).toBe(
+      "Not installed on the production site",
     );
-    expect(liveWording("Staging still reports v1")).toBe(
-      "The live site still reports v1",
+    expect(productionWording("Staging still reports v1")).toBe(
+      "The production site still reports v1",
     );
     expect(
-      liveWording("check the site on staging before pushing live"),
-    ).toBe("check the live site now");
-    expect(liveWording("re-run Process on staging")).toBe(
-      "re-run Process on live",
+      productionWording("check the site on staging before pushing to production"),
+    ).toBe("check the production site now");
+    expect(productionWording("re-run Process on staging")).toBe(
+      "re-run Process on production",
     );
   });
 });

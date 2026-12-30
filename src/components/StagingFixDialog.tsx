@@ -43,7 +43,7 @@ import {
 } from "../../convex/fixSections";
 
 type Action = FixAction;
-export type RunTarget = "staging" | "live";
+export type RunTarget = "staging" | "production";
 
 const actionKey = (a: Action) => `${a.kind}:${a.slug}`;
 
@@ -262,7 +262,7 @@ function PlanView({
   const start = useMutation(api.stagingFix.start);
   const [starting, setStarting] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const live = target === "live";
+  const production = target === "production";
   const runnable = plans?.filter(p => !p.skipReason) ?? [];
 
   const handleStart = async () => {
@@ -297,9 +297,9 @@ function PlanView({
       <DialogHeader>
         <DialogTitle>Process on {target} — dry run</DialogTitle>
         <DialogDescription>
-          {live
-            ? "Every available plugin, theme and WordPress core update is applied to the LIVE sites, and Wordfence is activated where it's installed but off. Each site is backed up on Rocket.net first and left unchanged if the backup fails. Its cache is cleared afterwards."
-            : "Every available plugin, theme and WordPress core update is applied, only to each site's Rocket.net staging copy, and its cache is cleared afterwards. Live sites are never touched."}
+          {production
+            ? "Every available plugin, theme and WordPress core update is applied to the PRODUCTION sites, and Wordfence is activated where it's installed but off. Each site is backed up on Rocket.net first and left unchanged if the backup fails. Its cache is cleared afterwards."
+            : "Every available plugin, theme and WordPress core update is applied, only to each site's Rocket.net staging copy, and its cache is cleared afterwards. Production sites are never touched."}
           {plans &&
             ` ${runnable.length} will run, ${plans.length - runnable.length} skipped.`}
         </DialogDescription>
@@ -313,10 +313,10 @@ function PlanView({
       )}
       <DialogFooter>
         <Button variant="outline" onClick={onCancel}>
-          Cancel
+          Close
         </Button>
         <Button
-          variant={live ? "destructive" : "default"}
+          variant={production ? "destructive" : "default"}
           onClick={() => setConfirming(true)}
           disabled={!plans || runnable.length === 0 || starting}
         >
@@ -331,9 +331,9 @@ function PlanView({
               Are you sure you want to run this process on {count}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {live
-                ? "These are real live sites. Their plugins, themes and WordPress core will be updated now, and visitors can be affected."
-                : "The staging copies will be updated. Live sites are not touched."}
+              {production
+                ? "These are real production sites. Their plugins, themes and WordPress core will be updated now, and visitors can be affected."
+                : "The staging copies will be updated. Production sites are not touched."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -348,7 +348,13 @@ function PlanView({
   );
 }
 
-function JobView({ jobId }: { jobId: Id<"stagingFixJobs"> }) {
+function JobView({
+  jobId,
+  onClose,
+}: {
+  jobId: Id<"stagingFixJobs">;
+  onClose: () => void;
+}) {
   const job = useQuery(api.stagingFix.job, { jobId });
   const cancel = useMutation(api.stagingFix.cancel);
   const running = job?.status === "running";
@@ -423,20 +429,23 @@ function JobView({ jobId }: { jobId: Id<"stagingFixJobs"> }) {
       )}
       {job?.status === "done" && (
         <p className="text-xs text-muted-foreground">
-          {job.target === "live"
-            ? "Versions are re-read from each live site after each change. Check the sites now."
-            : "Versions are re-read from staging after each change. Review staging before pushing anything live."}
+          {job.target === "production"
+            ? "Versions are re-read from each production site after each change. Check the sites now."
+            : "Versions are re-read from staging after each change. Review staging before pushing anything to production."}
         </p>
       )}
       {job && <CopyReport job={job} />}
-      {running && (
-        <DialogFooter>
+      <DialogFooter>
+        {running && (
           <Button variant="outline" onClick={handleCancel} disabled={cancelling}>
             {cancelling && <Loader2 className="size-4 animate-spin" />}
-            {cancelling ? "Cancelling..." : "Cancel"}
+            {cancelling ? "Cancelling..." : "Cancel run"}
           </Button>
-        </DialogFooter>
-      )}
+        )}
+        <Button variant="outline" onClick={onClose}>
+          Close
+        </Button>
+      </DialogFooter>
     </>
   );
 }
@@ -460,7 +469,7 @@ export function StagingFixDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="h-[90vh] w-[90vw] max-h-[90vh] max-w-[90vw] overflow-y-auto sm:max-w-[90vw]">
         {jobId ? (
-          <JobView jobId={jobId} />
+          <JobView jobId={jobId} onClose={() => onOpenChange(false)} />
         ) : (
           open && (
             <PlanView

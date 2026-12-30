@@ -1,11 +1,11 @@
 /**
- * Bulk "process on staging / live": for selected production sites, apply
- * fixes either to each site's Rocket.net staging copy or to the live site
+ * Bulk "process on staging / production": for selected production sites, apply
+ * fixes either to each site's Rocket.net staging copy or to the production site
  * itself. The job's target picks the write guard (see stagingGuard.ts): a
- * staging run can never write to a live site. A live run first takes a cloud
+ * staging run can never write to a production site. A production run first takes a cloud
  * backup of each site and changes nothing if that fails. Pushing staging →
- * live is out of scope. Comments and messages below are written for staging;
- * liveWording() rewords stored messages for live runs.
+ * production is out of scope. Comments and messages below are written for staging;
+ * productionWording() rewords stored messages for production runs.
  *
  * Existing plugin/vuln scans are keyed to production site records, so a
  * staging rescan isn't possible yet — before/after plugin versions are
@@ -48,7 +48,7 @@ import {
 import {
   isVulnFix,
   itemDetail,
-  liveWording,
+  productionWording,
   orderActions,
   sectionOf,
   statusLabel,
@@ -90,7 +90,7 @@ const CORE_BUDGET_MS = 5 * 60_000;
 const OUT_OF_TIME =
   "Not run — this site reached the time limit for one run. Re-run Process on staging to continue.";
 const CANCELLED = "Cancelled before this update started";
-const BACKING_UP = "Backing up the live site before updating";
+const BACKING_UP = "Backing up the production site before updating";
 const BACKUP_POLL_MS = 20_000;
 const BACKUP_LIMIT_MS = 30 * 60_000;
 const ACTION_LIMIT_MS = 11 * 60_000;
@@ -182,7 +182,7 @@ async function buildPlan(ctx: QueryCtx, siteId: Id<"sites">, mode: Mode) {
     byKey.set(key, a);
   }
 
-  // Core: staging may differ from live, so it's always checked during the run
+  // Core: staging may differ from production, so it's always checked during the run
   add({
     kind: "update_core",
     slug: "wordpress",
@@ -194,7 +194,7 @@ async function buildPlan(ctx: QueryCtx, siteId: Id<"sites">, mode: Mode) {
       site.wpUpdateAvailable && site.wpUpdateVersion
         ? undefined
         : site.wpVersion && mode === "staging"
-          ? "Live is on the latest release; staging is checked during the run"
+          ? "Production is on the latest release; staging is checked during the run"
           : "Checked during the run",
     status: "pending",
   });
@@ -472,8 +472,8 @@ export const saveItem = internalMutation({
   handler: async (ctx, { itemId, actions, status, error }) => {
     const item = await ctx.db.get(itemId);
     if (!item) return null;
-    if ((await ctx.db.get(item.jobId))?.target === "live") {
-      const word = (t?: string) => (t === undefined ? t : liveWording(t));
+    if ((await ctx.db.get(item.jobId))?.target === "production") {
+      const word = (t?: string) => (t === undefined ? t : productionWording(t));
       actions = actions.map(a => ({
         ...a,
         note: word(a.note),
@@ -485,7 +485,7 @@ export const saveItem = internalMutation({
       await ctx.db.patch(itemId, { actions });
       return null;
     }
-    const live = (await ctx.db.get(item.jobId))?.target === "live";
+    const production = (await ctx.db.get(item.jobId))?.target === "production";
     await ctx.db.patch(itemId, {
       actions,
       status,
@@ -494,17 +494,17 @@ export const saveItem = internalMutation({
       finishedAt: Date.now(),
     });
 
-    const siteId = live
+    const siteId = production
       ? (await ctx.db.get(item.siteId))?.rocketSiteId
       : item.stagingSiteId;
     const details = itemDetail(
-      `${live ? "Live" : "Staging"} ${siteId} of ${item.domain} — ${statusLabel(status)}`,
+      `${production ? "Production" : "Staging"} ${siteId} of ${item.domain} — ${statusLabel(status)}`,
       actions,
       error,
     );
     await ctx.db.insert("actionLogs", {
       siteId: item.siteId,
-      action: live ? "live_process" : "staging_fix",
+      action: production ? "production_process" : "staging_fix",
       details,
       status: status === "done" ? "success" : "error",
     });
@@ -552,8 +552,8 @@ export const worker = internalAction({
     const target: Mode = await ctx.runQuery(internal.stagingFix.jobTarget, {
       jobId,
     });
-    if (target === "live") {
-      await ctx.scheduler.runAfter(0, internal.stagingFix.backupLive, {
+    if (target === "production") {
+      await ctx.scheduler.runAfter(0, internal.stagingFix.backupProduction, {
         jobId,
         itemId: item._id,
       });
@@ -614,7 +614,7 @@ async function runItem(ctx: ActionCtx, item: Doc<"stagingFixItems">, mode: Mode)
   await ctx.scheduler.runAfter(0, internal.stagingFix.worker, { jobId });
 }
 
-// ─── Live backup, then run ───────────────────────────────────
+// ─── Production backup, then run ───────────────────────────────────
 
 export const jobTarget = internalQuery({
   args: { jobId: v.id("stagingFixJobs") },
@@ -641,10 +641,10 @@ export const setPhase = internalMutation({
   },
 });
 
-/** Take a cloud backup of the live site and wait for it, one poll per action
+/** Take a cloud backup of the production site and wait for it, one poll per action
  *  run (a large site can take longer than a single action may). Nothing is
  *  updated unless the backup finishes. */
-export const backupLive = internalAction({
+export const backupProduction = internalAction({
   args: {
     jobId: v.id("stagingFixJobs"),
     itemId: v.id("stagingFixItems"),
@@ -676,7 +676,7 @@ export const backupLive = internalAction({
       });
       await ctx.scheduler.runAfter(
         BACKUP_POLL_MS,
-        internal.stagingFix.backupLive,
+        internal.stagingFix.backupProduction,
         { jobId, itemId, backup: next },
       );
       return null;
@@ -701,11 +701,11 @@ export const backupLive = internalAction({
             domain: detail.domain,
             production: detail.production,
           },
-          { ...site, mode: "live" },
+          { ...site, mode: "production" },
           "POST",
           "/cloud_backups",
           {
-            label: `Before Process on live ${new Date().toISOString().slice(0, 16)} UTC`,
+            label: `Before Process on production ${new Date().toISOString().slice(0, 16)} UTC`,
             includes_files: true,
             includes_database: true,
           },
@@ -719,7 +719,7 @@ export const backupLive = internalAction({
       const status = await backupStatus(token, site.rocketSiteId, backup.taskId);
       if (status === "DONE") {
         await ctx.runMutation(internal.stagingFix.setPhase, { itemId });
-        await ctx.scheduler.runAfter(0, internal.stagingFix.runLive, {
+        await ctx.scheduler.runAfter(0, internal.stagingFix.runProduction, {
           itemId,
         });
         return null;
@@ -739,13 +739,13 @@ export const backupLive = internalAction({
   },
 });
 
-export const runLive = internalAction({
+export const runProduction = internalAction({
   args: { itemId: v.id("stagingFixItems") },
   returns: v.null(),
   handler: async (ctx, { itemId }): Promise<null> => {
     const item = await ctx.runQuery(internal.stagingFix.getItem, { itemId });
     if (item?.status !== "running") return null;
-    await runItem(ctx, item, "live");
+    await runItem(ctx, item, "production");
     return null;
   },
 });
@@ -807,9 +807,9 @@ async function fixSite(
   cancelled: () => Promise<boolean>,
 ): Promise<string | undefined> {
   const startedAt = Date.now();
-  // The site being written to: the staging copy, or the live site itself
+  // The site being written to: the staging copy, or the production site itself
   const stagingId =
-    parent.mode === "live" ? parent.rocketSiteId : parent.stagingSiteId;
+    parent.mode === "production" ? parent.rocketSiteId : parent.stagingSiteId;
   if (!stagingId) throw new Error("No staging copy on record");
   const detail = await rocketGet(token, `/sites/${stagingId}`);
   const target: StagingTarget = {
@@ -867,7 +867,7 @@ async function fixSite(
     },
   };
 
-  // Everything staging itself offers, not only what the plan saw on live
+  // Everything staging itself offers, not only what the plan saw on production
   await addStagingUpdates(rc);
   let warning: string | undefined;
   actions.splice(0, actions.length, ...orderActions(actions));
@@ -1114,7 +1114,7 @@ export function doneNote(a: {
     compareVersions(a.toVersion, a.prodVersion) < 0
   ) {
     notes.push(
-      `Still older than live (v${a.prodVersion}) — pushing this staging copy live would downgrade it; refresh staging from live first`,
+      `Still older than production (v${a.prodVersion}) — pushing this staging copy to production would downgrade it; refresh staging from production first`,
     );
   }
   if (
@@ -1124,7 +1124,7 @@ export function doneNote(a: {
     isMajorCoreUpdate(a.fromVersion, a.toVersion)
   ) {
     notes.push(
-      "Major WordPress release — check the site on staging before pushing live",
+      "Major WordPress release — check the site on staging before pushing to production",
     );
   }
   if (a.kind === "update_theme" && a.covers?.length) {
@@ -1157,7 +1157,7 @@ async function runCore(rc: RunCtx, a: FixAction, save: () => Promise<unknown>) {
     compareVersions(a.fromVersion, a.prodVersion) < 0;
   const withLag = (reason: string) =>
     older()
-      ? `Staging is older than live (v${a.fromVersion} vs v${a.prodVersion}). Pushing this staging copy live would downgrade WordPress — refresh staging from live first. ${reason}`
+      ? `Staging is older than production (v${a.fromVersion} vs v${a.prodVersion}). Pushing this staging copy to production would downgrade WordPress — refresh staging from production first. ${reason}`
       : reason;
   const finish = (
     status: "failed" | "skipped" | "needs_check",
@@ -1174,7 +1174,7 @@ async function runCore(rc: RunCtx, a: FixAction, save: () => Promise<unknown>) {
     });
 
   try {
-    // Live's version, read-only (wp-includes/version.php on production)
+    // Production's version, read-only (wp-includes/version.php on production)
     a.prodVersion =
       (await prodCoreVersion(rc.token, rc.parent.rocketSiteId)) ??
       a.prodVersion;
@@ -1334,7 +1334,7 @@ function alreadyFixed(a: FixAction, version: string): Diagnosis | null {
   return {
     tone: "ok",
     reason: prodBehind
-      ? `Already fixed on staging (v${version} ≥ ${a.fixedIn}). Production is still on v${a.prodVersion} — push staging live to apply the fix.`
+      ? `Already fixed on staging (v${version} ≥ ${a.fixedIn}). Production is still on v${a.prodVersion} — push staging to production to apply the fix.`
       : `Already at or above the fixed version (${a.fixedIn}) — the vulnerability record looks stale; rescan.`,
   };
 }
@@ -1410,7 +1410,7 @@ async function diagnose(
     }),
   );
   if (a.prodVersion && version && compareVersions(version, a.prodVersion) < 0) {
-    d.reason = `Staging is older than live (v${version} vs v${a.prodVersion}). Pushing this staging copy live would downgrade it — refresh staging from live first. ${d.reason}`;
+    d.reason = `Staging is older than production (v${version} vs v${a.prodVersion}). Pushing this staging copy to production would downgrade it — refresh staging from production first. ${d.reason}`;
   }
   const detail = [d.detail, ...facts].filter(Boolean).join("\n");
   return { ...d, detail: detail ? clip(detail) : undefined, note: undefined };
@@ -1454,7 +1454,7 @@ async function diagnosePlainReason(
   }
   if (a.offered) {
     return attention(
-      `No update offered on staging (v${version}), though live was offered v${a.offered} — WordPress's update check on staging may be stale, or a premium license may not cover the staging domain.`,
+      `No update offered on staging (v${version}), though production was offered v${a.offered} — WordPress's update check on staging may be stale, or a premium license may not cover the staging domain.`,
     );
   }
   return { tone: "ok", reason: `No update offered on staging (v${version}).` };

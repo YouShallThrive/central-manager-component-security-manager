@@ -148,7 +148,7 @@ function SiteRow({
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              title="Visit live site"
+              title="Visit production site"
               className="font-medium text-sm hover:text-primary hover:underline transition-colors"
             >
               {site.domain}
@@ -282,9 +282,9 @@ export default function DashboardPage() {
   const latestFixJobId = useQuery(api.stagingFix.latestJobId, { target: "staging" });
   const latestFixJob = useQuery(api.stagingFix.job, latestFixJobId ? { jobId: latestFixJobId } : "skip");
   const isFixing = latestFixJob?.status === "running";
-  const latestLiveJobId = useQuery(api.stagingFix.latestJobId, { target: "live" });
-  const latestLiveJob = useQuery(api.stagingFix.job, latestLiveJobId ? { jobId: latestLiveJobId } : "skip");
-  const isLiveRunning = latestLiveJob?.status === "running";
+  const latestProductionJobId = useQuery(api.stagingFix.latestJobId, { target: "production" });
+  const latestProductionJob = useQuery(api.stagingFix.job, latestProductionJobId ? { jobId: latestProductionJobId } : "skip");
+  const isProductionRunning = latestProductionJob?.status === "running";
 
   const visibleSites = (() => {
     if (!sites) return sites;
@@ -522,27 +522,33 @@ export default function DashboardPage() {
           <Wrench className="size-4" />
           Process on staging{selected.size > 0 ? ` (${selected.size})` : ""}
         </Button>
-        {latestFixJobId && (
-          <Button variant="outline" className="gap-2" onClick={() => openFix("staging", latestFixJobId)}>
-            {isFixing && <Loader2 className="size-4 animate-spin" />}
-            Last staging process
-          </Button>
-        )}
         <Button
           variant="outline"
           className="gap-2"
-          disabled={selected.size === 0 || isLiveRunning}
-          onClick={() => openFix("live", null)}
+          disabled={!latestFixJobId}
+          onClick={() => latestFixJobId && openFix("staging", latestFixJobId)}
+        >
+          {isFixing && <Loader2 className="size-4 animate-spin" />}
+          Last staging process
+        </Button>
+        <Button
+          variant="outline"
+          className="gap-2"
+          disabled={selected.size === 0 || isProductionRunning}
+          onClick={() => openFix("production", null)}
         >
           <Globe className="size-4" />
-          Process on live{selected.size > 0 ? ` (${selected.size})` : ""}
+          Process on production{selected.size > 0 ? ` (${selected.size})` : ""}
         </Button>
-        {latestLiveJobId && (
-          <Button variant="outline" className="gap-2" onClick={() => openFix("live", latestLiveJobId)}>
-            {isLiveRunning && <Loader2 className="size-4 animate-spin" />}
-            Last live process
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          className="gap-2"
+          disabled={!latestProductionJobId}
+          onClick={() => latestProductionJobId && openFix("production", latestProductionJobId)}
+        >
+          {isProductionRunning && <Loader2 className="size-4 animate-spin" />}
+          Last production process
+        </Button>
       </div>
 
       {/* Filters */}

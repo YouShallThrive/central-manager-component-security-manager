@@ -1,5 +1,5 @@
 /**
- * Labels and the plain-text report for Process on staging / live, grouped into the
+ * Labels and the plain-text report for Process on staging / production, grouped into the
  * sections from convex/fixSections.ts. Pure, so it can be tested directly.
  *
  * The per-action/status labels live in convex/fixSections.ts and are
@@ -37,7 +37,7 @@ export type FixAction = {
 
 export type ReportJob = {
   _creationTime: number;
-  target?: "staging" | "live";
+  target?: "staging" | "production";
   status: "running" | "done";
   cancelledAt?: number;
   items: {
