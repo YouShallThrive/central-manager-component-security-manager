@@ -4,7 +4,7 @@ import { recalcSiteScore } from "./securityScore";
  * Vulnerability alerts — queries, mutations, and scanning actions.
  * Uses the free Wordfence Intelligence API to check for known plugin vulnerabilities.
  */
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
 import {
   query,
   mutation,
@@ -93,9 +93,9 @@ export const list = query({
     }
 
     // Severity by severity (critical first), newest first, reading only `limit` rows
-    const severities = severity
+    const severities: Infer<typeof severityValidator>[] = severity
       ? [severity]
-      : (["critical", "high", "medium", "low"] as const);
+      : ["critical", "high", "medium", "low"];
     const vulns = [];
     for (const level of severities) {
       if (vulns.length >= limit) break;
