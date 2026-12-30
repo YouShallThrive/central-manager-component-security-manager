@@ -16,7 +16,6 @@ import DashboardPage from "./pages/DashboardPage";
 import SiteDetailPage from "./pages/SiteDetailPage";
 import ActivityPage from "./pages/ActivityPage";
 import VulnerabilitiesPage from "./pages/VulnerabilitiesPage";
-import ServersPage from "./pages/ServersPage";
 
 function App() {
   return (
@@ -40,7 +39,6 @@ function App() {
                 <Route path="/site/:siteId" element={<SiteDetailPage />} />
                 <Route path="/vulnerabilities" element={<VulnerabilitiesPage />} />
                 <Route path="/activity" element={<ActivityPage />} />
-                <Route path="/servers" element={<ServersPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
               </Route>
             </Route>

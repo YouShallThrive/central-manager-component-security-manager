@@ -30,9 +30,13 @@ export type StagingTarget = {
   production: unknown; // staging sites carry their parent's id here
 };
 
+export type Mode = "staging" | "live";
+
 export type StagingParent = {
   rocketSiteId: number;
   stagingSiteId?: number;
+  /** Unset means staging. */
+  mode?: Mode;
 };
 
 export function assertStagingTarget(
@@ -61,7 +65,37 @@ export function assertStagingTarget(
   return target.id as number;
 }
 
-// WP-CLI commands Fix on staging may send to a staging copy's /wpcli
+export function assertLiveTarget(
+  target: StagingTarget,
+  parent: StagingParent,
+): number {
+  const fail = (why: string): never => {
+    throw new Error(`Refusing Rocket.net write: ${why}`);
+  };
+  if (typeof target.id !== "number" || target.id <= 0)
+    fail("target site id is missing");
+  if (target.id !== parent.rocketSiteId)
+    fail(`target ${target.id} is not the live site ${parent.rocketSiteId}`);
+  if (target.id === parent.stagingSiteId) fail("target is the staging copy");
+  if (typeof target.domain !== "string" || !target.domain.trim())
+    fail("target domain is missing");
+  if (isStagingDomain(target.domain))
+    fail(`target domain "${target.domain}" is a staging domain`);
+  if (target.production)
+    fail("target reports a parent site, so it is a staging copy");
+  return target.id as number;
+}
+
+/** The guard for the run's mode; only an explicit "live" run may write live. */
+export const assertWriteTarget = (
+  target: StagingTarget,
+  parent: StagingParent,
+): number =>
+  parent.mode === "live"
+    ? assertLiveTarget(target, parent)
+    : assertStagingTarget(target, parent);
+
+// WP-CLI commands a run may send to a staging copy's /wpcli
 // endpoint (which stagingWrite only ever calls through assertStagingTarget).
 // Reads used by diagnostics, plus exactly the WordPress core update steps.
 // `core update` takes no --version/--force, so it can only move to the latest

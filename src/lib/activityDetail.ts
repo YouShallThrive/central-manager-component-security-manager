@@ -2,7 +2,7 @@
  * Parsing for activity log `details` text — pure (no React), so it can be
  * tested directly.
  *
- * Entries written by "Fix on staging" are multi-line, sectioned text (see
+ * Entries written by "Process on staging / live" are multi-line, sectioned text (see
  * itemDetail() in convex/fixSections.ts):
  *
  *   Staging 248248 of www.capehart.com — done

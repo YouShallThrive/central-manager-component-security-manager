@@ -12,7 +12,8 @@ const ACTION_LABELS: Record<string, string> = {
   vuln_scan: "Vulnerability Scan",
   scan_error: "Scan Error",
   php_version_sync: "PHP Version Sync",
-  staging_fix: "Fix on Staging",
+  staging_fix: "Process on Staging",
+  live_process: "Process on Live",
 };
 
 export default function ActivityPage() {

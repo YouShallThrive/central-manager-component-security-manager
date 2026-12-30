@@ -35,12 +35,15 @@ import {
   Lock,
   Cpu,
   Wrench,
+  Globe,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
 import { PhpVersionBadge, phpSortValue, matchesPhpFilter, PHP_FILTER_OPTIONS, PHP_FILTER_ALL_LABEL } from "@/components/PhpVersionBadge";
 import { RocketStatusBadge, matchesRocketFilter, ROCKET_FILTER_OPTIONS, ROCKET_FILTER_ALL_LABEL } from "@/components/RocketStatusBadge";
-import { StagingFixDialog } from "@/components/StagingFixDialog";
+import { type RunTarget, StagingFixDialog } from "@/components/StagingFixDialog";
+
+const SERVER_MANAGEMENT_URL = import.meta.env.VITE_SERVER_MANAGEMENT_URL || "https://central.ystvps.com";
 
 type GradeType = "A" | "B" | "C" | "D" | "F";
 
@@ -259,6 +262,7 @@ export default function DashboardPage() {
   const [rocketFilter, setRocketFilter] = useState<string>("all");
   const [selected, setSelected] = useState<Set<Id<"sites">>>(new Set());
   const [fixOpen, setFixOpen] = useState(false);
+  const [fixTarget, setFixTarget] = useState<RunTarget>("staging");
   const [fixJobId, setFixJobId] = useState<Id<"stagingFixJobs"> | null>(null);
 
   const navigate = useNavigate();
@@ -275,9 +279,12 @@ export default function DashboardPage() {
   const hasAccounts = useQuery(api.rocketAccounts.hasAny);
   const syncProgress = useQuery(api.settings.getSyncProgress);
   const phpSummary = useQuery(api.phpVersions.summary);
-  const latestFixJobId = useQuery(api.stagingFix.latestJobId);
+  const latestFixJobId = useQuery(api.stagingFix.latestJobId, { target: "staging" });
   const latestFixJob = useQuery(api.stagingFix.job, latestFixJobId ? { jobId: latestFixJobId } : "skip");
   const isFixing = latestFixJob?.status === "running";
+  const latestLiveJobId = useQuery(api.stagingFix.latestJobId, { target: "live" });
+  const latestLiveJob = useQuery(api.stagingFix.job, latestLiveJobId ? { jobId: latestLiveJobId } : "skip");
+  const isLiveRunning = latestLiveJob?.status === "running";
 
   const visibleSites = (() => {
     if (!sites) return sites;
@@ -325,7 +332,8 @@ export default function DashboardPage() {
       return next;
     });
   const visibleSelected = visibleSites?.filter((s) => selected.has(s._id)).length ?? 0;
-  const openFix = (jobId: Id<"stagingFixJobs"> | null) => {
+  const openFix = (target: RunTarget, jobId: Id<"stagingFixJobs"> | null) => {
+    setFixTarget(target);
     setFixJobId(jobId);
     setFixOpen(true);
   };
@@ -354,10 +362,10 @@ export default function DashboardPage() {
 
   const handleSync = useCallback(async () => {
     if (!hasAccounts) {
-      toast.error("No Rocket.net accounts connected. Go to Servers to add one.", {
+      toast.error("No Rocket.net accounts connected. Add one in Server Management.", {
         action: {
-          label: "Go to Servers",
-          onClick: () => navigate("/servers"),
+          label: "Open Server Management",
+          onClick: () => window.open(SERVER_MANAGEMENT_URL, "_blank"),
         },
       });
       return;
@@ -369,7 +377,7 @@ export default function DashboardPage() {
       }
     });
     toast.info("Security scan started…");
-  }, [syncEverything, hasAccounts, navigate]);
+  }, [syncEverything, hasAccounts]);
 
   return (
     <div className="p-6 max-w-[1400px] mx-auto space-y-6">
@@ -509,15 +517,30 @@ export default function DashboardPage() {
           variant="outline"
           className="gap-2"
           disabled={selected.size === 0 || isFixing}
-          onClick={() => openFix(null)}
+          onClick={() => openFix("staging", null)}
         >
           <Wrench className="size-4" />
-          Fix on staging{selected.size > 0 ? ` (${selected.size})` : ""}
+          Process on staging{selected.size > 0 ? ` (${selected.size})` : ""}
         </Button>
         {latestFixJobId && (
-          <Button variant="outline" className="gap-2" onClick={() => openFix(latestFixJobId)}>
+          <Button variant="outline" className="gap-2" onClick={() => openFix("staging", latestFixJobId)}>
             {isFixing && <Loader2 className="size-4 animate-spin" />}
-            Last staging fix
+            Last staging process
+          </Button>
+        )}
+        <Button
+          variant="outline"
+          className="gap-2"
+          disabled={selected.size === 0 || isLiveRunning}
+          onClick={() => openFix("live", null)}
+        >
+          <Globe className="size-4" />
+          Process on live{selected.size > 0 ? ` (${selected.size})` : ""}
+        </Button>
+        {latestLiveJobId && (
+          <Button variant="outline" className="gap-2" onClick={() => openFix("live", latestLiveJobId)}>
+            {isLiveRunning && <Loader2 className="size-4 animate-spin" />}
+            Last live process
           </Button>
         )}
       </div>
@@ -671,6 +694,7 @@ export default function DashboardPage() {
       </div>
 
       <StagingFixDialog
+        target={fixTarget}
         open={fixOpen}
         onOpenChange={setFixOpen}
         siteIds={[...selected]}

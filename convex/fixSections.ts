@@ -1,5 +1,5 @@
 /**
- * Sections for Fix on staging actions (Plugins, Themes, Core, Security):
+ * Sections for Process on staging / live actions (Plugins, Themes, Core, Security):
  * run order, grouping and per-section counts. Pure — no Convex imports — so
  * the dialog can use it too and it can be tested directly.
  *
@@ -128,6 +128,19 @@ export function sectionSummary<T extends ActionLike>(
 // ---------------------------------------------------------------------------
 
 export const statusLabel = (status: string) => status.replace(/_/g, " ");
+
+const LIVE_WORDING: [RegExp, string][] = [
+  [/check the site on staging before pushing live/g, "check the live site now"],
+  [/Process on staging/g, "Process on live"],
+  [/this staging copy/g, "the live site"],
+  [/the staging domain/g, "the live domain"],
+  [/(^|\. )Staging /g, "$1The live site "],
+  [/\bstaging\b/g, "the live site"],
+];
+
+/** Run messages are written for staging; reword them for a live run. */
+export const liveWording = (text: string): string =>
+  LIVE_WORDING.reduce((s, [re, to]) => s.replace(re, to), text);
 
 /** Name shown inside a section (the section says what kind it is). */
 export const actionLabel = <T extends ActionLike>(a: T) =>

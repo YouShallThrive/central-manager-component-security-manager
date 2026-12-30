@@ -1,7 +1,11 @@
 /**
- * Bulk "fix on staging": for selected production sites, apply v1 fixes to
- * each site's Rocket.net STAGING copy only. Pushing staging → live is out of
- * scope; nothing here writes to a production site (see stagingGuard.ts).
+ * Bulk "process on staging / live": for selected production sites, apply
+ * fixes either to each site's Rocket.net staging copy or to the live site
+ * itself. The job's target picks the write guard (see stagingGuard.ts): a
+ * staging run can never write to a live site. A live run first takes a cloud
+ * backup of each site and changes nothing if that fails. Pushing staging →
+ * live is out of scope. Comments and messages below are written for staging;
+ * liveWording() rewords stored messages for live runs.
  *
  * Existing plugin/vuln scans are keyed to production site records, so a
  * staging rescan isn't possible yet — before/after plugin versions are
@@ -36,6 +40,7 @@ import {
   internalMutation,
   internalQuery,
   mutation,
+  type ActionCtx,
   type MutationCtx,
   type QueryCtx,
   query,
@@ -43,14 +48,16 @@ import {
 import {
   isVulnFix,
   itemDetail,
+  liveWording,
   orderActions,
   sectionOf,
   statusLabel,
 } from "./fixSections";
-import { stagingFixAction, stagingFixStatus } from "./schema";
+import { runTarget, stagingFixAction, stagingFixStatus } from "./schema";
 import {
-  assertStagingTarget,
+  assertWriteTarget,
   isAllowedWpCli,
+  type Mode,
   type StagingParent,
   type StagingTarget,
 } from "./stagingGuard";
@@ -81,8 +88,11 @@ const ALREADY_RE = /already updated|up to date|no update/i;
 const RUN_BUDGET_MS = 6 * 60_000;
 const CORE_BUDGET_MS = 5 * 60_000;
 const OUT_OF_TIME =
-  "Not run — this site reached the time limit for one run. Re-run Fix on staging to continue.";
+  "Not run — this site reached the time limit for one run. Re-run Process on staging to continue.";
 const CANCELLED = "Cancelled before this update started";
+const BACKING_UP = "Backing up the live site before updating";
+const BACKUP_POLL_MS = 20_000;
+const BACKUP_LIMIT_MS = 30 * 60_000;
 const ACTION_LIMIT_MS = 11 * 60_000;
 const CORE_CMD_FLAGS = "--skip-plugins --skip-themes";
 
@@ -90,13 +100,14 @@ type FixAction = Infer<typeof stagingFixAction>;
 
 // ─── Dry-run plan ────────────────────────────────────────────
 
-function skipReasonFor(site: Doc<"sites">) {
-  if (!site.stagingSiteId) return "No staging copy on Rocket.net";
+function skipReasonFor(site: Doc<"sites">, mode: Mode) {
+  if (mode === "staging" && !site.stagingSiteId)
+    return "No staging copy on Rocket.net";
   if (site.rocketStatus === "missing") return "Site is missing from Rocket.net";
   return undefined;
 }
 
-async function buildPlan(ctx: QueryCtx, siteId: Id<"sites">) {
+async function buildPlan(ctx: QueryCtx, siteId: Id<"sites">, mode: Mode) {
   const site = await ctx.db.get(siteId);
   if (!site) return null;
 
@@ -182,7 +193,7 @@ async function buildPlan(ctx: QueryCtx, siteId: Id<"sites">) {
     note:
       site.wpUpdateAvailable && site.wpUpdateVersion
         ? undefined
-        : site.wpVersion
+        : site.wpVersion && mode === "staging"
           ? "Live is on the latest release; staging is checked during the run"
           : "Checked during the run",
     status: "pending",
@@ -201,8 +212,8 @@ async function buildPlan(ctx: QueryCtx, siteId: Id<"sites">) {
   return {
     siteId,
     domain: site.domain,
-    stagingSiteId: site.stagingSiteId,
-    skipReason: skipReasonFor(site),
+    stagingSiteId: mode === "staging" ? site.stagingSiteId : undefined,
+    skipReason: skipReasonFor(site, mode),
     actions,
   };
 }
@@ -216,12 +227,12 @@ const planValidator = v.object({
 });
 
 export const plan = query({
-  args: { siteIds: v.array(v.id("sites")) },
+  args: { siteIds: v.array(v.id("sites")), target: v.optional(runTarget) },
   returns: v.array(planValidator),
-  handler: async (ctx, { siteIds }) => {
+  handler: async (ctx, { siteIds, target = "staging" }) => {
     await requireUser(ctx);
     const plans = await Promise.all(
-      [...new Set(siteIds)].map(id => buildPlan(ctx, id)),
+      [...new Set(siteIds)].map(id => buildPlan(ctx, id, target)),
     );
     return plans.filter(p => p !== null);
   },
@@ -229,22 +240,31 @@ export const plan = query({
 
 // ─── Job queue ───────────────────────────────────────────────
 
+/** Newest run for one target; rows without a target are staging runs. */
+async function latestJob(ctx: QueryCtx, target: Mode) {
+  for await (const j of ctx.db.query("stagingFixJobs").order("desc")) {
+    if ((j.target ?? "staging") === target) return j;
+  }
+  return null;
+}
+
 export const start = mutation({
-  args: { siteIds: v.array(v.id("sites")) },
+  args: { siteIds: v.array(v.id("sites")), target: v.optional(runTarget) },
   returns: v.id("stagingFixJobs"),
-  handler: async (ctx, { siteIds }) => {
+  handler: async (ctx, { siteIds, target = "staging" }) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
 
-    const latest = await ctx.db.query("stagingFixJobs").order("desc").first();
+    const latest = await latestJob(ctx, target);
     if (latest?.status === "running")
-      throw new Error("A staging fix is already running");
+      throw new Error(`A ${target} process is already running`);
 
     // Only the site records are read here; each plan is built in claimNext
     const sites = (
       await Promise.all([...new Set(siteIds)].map(id => ctx.db.get(id)))
     ).filter(s => s !== null);
     const jobId = await ctx.db.insert("stagingFixJobs", {
+      target,
       status: "running",
       total: sites.length,
       startedBy: userId,
@@ -252,12 +272,12 @@ export const start = mutation({
 
     let queued = 0;
     for (const site of sites) {
-      const skipReason = skipReasonFor(site);
+      const skipReason = skipReasonFor(site, target);
       await ctx.db.insert("stagingFixItems", {
         jobId,
         siteId: site._id,
         domain: site.domain,
-        stagingSiteId: site.stagingSiteId,
+        stagingSiteId: target === "staging" ? site.stagingSiteId : undefined,
         status: skipReason ? "skipped" : "queued",
         error: skipReason,
         actions: [],
@@ -282,6 +302,7 @@ export const job = query({
     v.object({
       _id: v.id("stagingFixJobs"),
       _creationTime: v.number(),
+      target: runTarget,
       status: v.union(v.literal("running"), v.literal("done")),
       total: v.number(),
       cancelledAt: v.optional(v.number()),
@@ -293,6 +314,7 @@ export const job = query({
           stagingSiteId: v.optional(v.number()),
           status: stagingFixStatus,
           error: v.optional(v.string()),
+          phase: v.optional(v.string()),
           actions: v.array(stagingFixAction),
         }),
       ),
@@ -309,6 +331,7 @@ export const job = query({
     return {
       _id: j._id,
       _creationTime: j._creationTime,
+      target: j.target ?? "staging",
       status: j.status,
       total: j.total,
       cancelledAt: j.cancelledAt,
@@ -319,6 +342,7 @@ export const job = query({
         stagingSiteId: i.stagingSiteId,
         status: i.status,
         error: i.error,
+        phase: i.phase,
         actions: i.actions,
       })),
     };
@@ -326,11 +350,11 @@ export const job = query({
 });
 
 export const latestJobId = query({
-  args: {},
+  args: { target: v.optional(runTarget) },
   returns: v.union(v.id("stagingFixJobs"), v.null()),
-  handler: async ctx => {
+  handler: async (ctx, { target = "staging" }) => {
     await requireUser(ctx);
-    const j = await ctx.db.query("stagingFixJobs").order("desc").first();
+    const j = await latestJob(ctx, target);
     return j?._id ?? null;
   },
 });
@@ -349,7 +373,8 @@ async function closeUnresponsive(ctx: MutationCtx, jobId: Id<"stagingFixJobs">) 
     }
     await ctx.db.patch(i._id, {
       status: "failed",
-      error: "Stopped responding — check this staging copy",
+      phase: undefined,
+      error: "Stopped responding — check this site",
       actions: i.actions.map(a =>
         a.status === "pending"
           ? { ...a, status: "skipped" as const, note: "Not confirmed" }
@@ -425,7 +450,8 @@ export const claimNext = internalMutation({
       )
       .first();
     if (!item) return null;
-    const actions = (await buildPlan(ctx, item.siteId))?.actions ?? [];
+    const mode = (await ctx.db.get(jobId))?.target ?? "staging";
+    const actions = (await buildPlan(ctx, item.siteId, mode))?.actions ?? [];
     await ctx.db.patch(item._id, {
       status: "running",
       startedAt: Date.now(),
@@ -446,25 +472,39 @@ export const saveItem = internalMutation({
   handler: async (ctx, { itemId, actions, status, error }) => {
     const item = await ctx.db.get(itemId);
     if (!item) return null;
+    if ((await ctx.db.get(item.jobId))?.target === "live") {
+      const word = (t?: string) => (t === undefined ? t : liveWording(t));
+      actions = actions.map(a => ({
+        ...a,
+        note: word(a.note),
+        reason: word(a.reason),
+      }));
+      error = word(error);
+    }
     if (!status) {
       await ctx.db.patch(itemId, { actions });
       return null;
     }
+    const live = (await ctx.db.get(item.jobId))?.target === "live";
     await ctx.db.patch(itemId, {
       actions,
       status,
       error,
+      phase: undefined,
       finishedAt: Date.now(),
     });
 
+    const siteId = live
+      ? (await ctx.db.get(item.siteId))?.rocketSiteId
+      : item.stagingSiteId;
     const details = itemDetail(
-      `Staging ${item.stagingSiteId} of ${item.domain} — ${statusLabel(status)}`,
+      `${live ? "Live" : "Staging"} ${siteId} of ${item.domain} — ${statusLabel(status)}`,
       actions,
       error,
     );
     await ctx.db.insert("actionLogs", {
       siteId: item.siteId,
-      action: "staging_fix",
+      action: live ? "live_process" : "staging_fix",
       details,
       status: status === "done" ? "success" : "error",
     });
@@ -509,51 +549,226 @@ export const worker = internalAction({
       jobId,
     });
     if (!item) return null;
-
-    const actions: FixAction[] = item.actions.map(a => ({ ...a }));
-    const save = () =>
-      ctx.runMutation(internal.stagingFix.saveItem, {
+    const target: Mode = await ctx.runQuery(internal.stagingFix.jobTarget, {
+      jobId,
+    });
+    if (target === "live") {
+      await ctx.scheduler.runAfter(0, internal.stagingFix.backupLive, {
+        jobId,
         itemId: item._id,
-        actions,
       });
-    let error: string | undefined;
+    } else {
+      await runItem(ctx, item, "staging");
+    }
+    return null;
+  },
+});
+
+async function runItem(ctx: ActionCtx, item: Doc<"stagingFixItems">, mode: Mode) {
+  const { jobId } = item;
+  const actions: FixAction[] = item.actions.map(a => ({ ...a }));
+  const save = () =>
+    ctx.runMutation(internal.stagingFix.saveItem, {
+      itemId: item._id,
+      actions,
+    });
+  let error: string | undefined;
+  let warning: string | undefined;
+  try {
+    const site = await ctx.runQuery(internal.stagingFix.siteForFix, {
+      siteId: item.siteId,
+    });
+    if (!site?.apiToken)
+      throw new Error("No Rocket.net API token for this site's account");
+    warning = await fixSite(
+      site.apiToken,
+      { ...site, mode },
+      actions,
+      save,
+      () => ctx.runQuery(internal.stagingFix.isCancelled, { jobId }),
+    );
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+    for (const a of actions) {
+      if (a.status !== "pending") continue;
+      Object.assign(
+        a,
+        a.note === VERIFYING
+          ? {
+              status: "failed",
+              note: "Sent, but could not verify on staging",
+            }
+          : { status: "skipped", note: "Not run" },
+      );
+    }
+  }
+
+  const failed =
+    error !== undefined || actions.some(a => a.status === "failed");
+  await ctx.runMutation(internal.stagingFix.saveItem, {
+    itemId: item._id,
+    actions,
+    status: failed ? "failed" : "done",
+    error: error ?? warning,
+  });
+  await ctx.scheduler.runAfter(0, internal.stagingFix.worker, { jobId });
+}
+
+// ─── Live backup, then run ───────────────────────────────────
+
+export const jobTarget = internalQuery({
+  args: { jobId: v.id("stagingFixJobs") },
+  returns: runTarget,
+  handler: async (ctx, { jobId }) =>
+    (await ctx.db.get(jobId))?.target ?? "staging",
+});
+
+export const getItem = internalQuery({
+  args: { itemId: v.id("stagingFixItems") },
+  handler: async (ctx, { itemId }) => ctx.db.get(itemId),
+});
+
+/** Show what a running item is waiting on, and keep it from being closed as
+ *  unresponsive. */
+export const setPhase = internalMutation({
+  args: { itemId: v.id("stagingFixItems"), phase: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { itemId, phase }) => {
+    const item = await ctx.db.get(itemId);
+    if (item?.status === "running")
+      await ctx.db.patch(itemId, { phase, startedAt: Date.now() });
+    return null;
+  },
+});
+
+/** Take a cloud backup of the live site and wait for it, one poll per action
+ *  run (a large site can take longer than a single action may). Nothing is
+ *  updated unless the backup finishes. */
+export const backupLive = internalAction({
+  args: {
+    jobId: v.id("stagingFixJobs"),
+    itemId: v.id("stagingFixItems"),
+    backup: v.optional(v.object({ taskId: v.string(), deadline: v.number() })),
+  },
+  returns: v.null(),
+  handler: async (ctx, { jobId, itemId, backup }): Promise<null> => {
+    const item = await ctx.runQuery(internal.stagingFix.getItem, { itemId });
+    if (item?.status !== "running") return null;
+
+    const stop = async (status: "failed" | "skipped", error: string) => {
+      await ctx.runMutation(internal.stagingFix.saveItem, {
+        itemId,
+        actions: item.actions.map(a =>
+          a.status === "pending"
+            ? { ...a, status: "skipped" as const, note: "Not run" }
+            : a,
+        ),
+        status,
+        error,
+      });
+      await ctx.scheduler.runAfter(0, internal.stagingFix.worker, { jobId });
+      return null;
+    };
+    const again = async (next: { taskId: string; deadline: number }) => {
+      await ctx.runMutation(internal.stagingFix.setPhase, {
+        itemId,
+        phase: BACKING_UP,
+      });
+      await ctx.scheduler.runAfter(
+        BACKUP_POLL_MS,
+        internal.stagingFix.backupLive,
+        { jobId, itemId, backup: next },
+      );
+      return null;
+    };
+
     try {
+      if (await ctx.runQuery(internal.stagingFix.isCancelled, { jobId }))
+        return await stop("skipped", "Cancelled before it started");
       const site = await ctx.runQuery(internal.stagingFix.siteForFix, {
         siteId: item.siteId,
       });
       if (!site?.apiToken)
         throw new Error("No Rocket.net API token for this site's account");
-      await fixSite(site.apiToken, site, actions, save, () =>
-        ctx.runQuery(internal.stagingFix.isCancelled, { jobId }),
-      );
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-      for (const a of actions) {
-        if (a.status !== "pending") continue;
-        Object.assign(
-          a,
-          a.note === VERIFYING
-            ? {
-                status: "failed",
-                note: "Sent, but could not verify on staging",
-              }
-            : { status: "skipped", note: "Not run" },
-        );
-      }
-    }
+      const token = site.apiToken;
 
-    const failed =
-      error !== undefined || actions.some(a => a.status === "failed");
-    await ctx.runMutation(internal.stagingFix.saveItem, {
-      itemId: item._id,
-      actions,
-      status: failed ? "failed" : "done",
-      error,
-    });
-    await ctx.scheduler.runAfter(0, internal.stagingFix.worker, { jobId });
+      if (!backup) {
+        const detail = await rocketGet(token, `/sites/${site.rocketSiteId}`);
+        const res = await stagingWrite(
+          token,
+          {
+            id: detail.id,
+            domain: detail.domain,
+            production: detail.production,
+          },
+          { ...site, mode: "live" },
+          "POST",
+          "/cloud_backups",
+          {
+            label: `Before Process on live ${new Date().toISOString().slice(0, 16)} UTC`,
+            includes_files: true,
+            includes_database: true,
+          },
+        );
+        const taskId = (res.result as { task_id?: string } | undefined)
+          ?.task_id;
+        if (!taskId) throw new Error("Rocket.net didn't return a backup task");
+        return await again({ taskId, deadline: Date.now() + BACKUP_LIMIT_MS });
+      }
+
+      const status = await backupStatus(token, site.rocketSiteId, backup.taskId);
+      if (status === "DONE") {
+        await ctx.runMutation(internal.stagingFix.setPhase, { itemId });
+        await ctx.scheduler.runAfter(0, internal.stagingFix.runLive, {
+          itemId,
+        });
+        return null;
+      }
+      if (status === "ERROR")
+        return await stop("failed", "Backup failed, so nothing was changed");
+      if (Date.now() > backup.deadline)
+        return await stop(
+          "failed",
+          "Backup didn't finish in 30 minutes, so nothing was changed",
+        );
+      return await again(backup);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return await stop("failed", `Backup failed, so nothing was changed: ${msg}`);
+    }
+  },
+});
+
+export const runLive = internalAction({
+  args: { itemId: v.id("stagingFixItems") },
+  returns: v.null(),
+  handler: async (ctx, { itemId }): Promise<null> => {
+    const item = await ctx.runQuery(internal.stagingFix.getItem, { itemId });
+    if (item?.status !== "running") return null;
+    await runItem(ctx, item, "live");
     return null;
   },
 });
+
+/** undefined while the backup isn't listed yet or can't be read; the caller
+ *  keeps polling until its deadline. */
+async function backupStatus(
+  token: string,
+  siteId: number,
+  taskId: string,
+): Promise<string | undefined> {
+  try {
+    const list: unknown = await rocketGet(
+      token,
+      `/sites/${siteId}/cloud_backups?task_id=${encodeURIComponent(taskId)}`,
+    );
+    return (list as { task_id?: string; status?: string }[]).find(
+      b => b.task_id === taskId,
+    )?.status;
+  } catch {
+    return undefined;
+  }
+}
 
 // ─── Per-site run ────────────────────────────────────────────
 
@@ -590,17 +805,19 @@ async function fixSite(
   actions: FixAction[],
   save: () => Promise<unknown>,
   cancelled: () => Promise<boolean>,
-) {
+): Promise<string | undefined> {
   const startedAt = Date.now();
-  if (!parent.stagingSiteId) throw new Error("No staging copy on record");
-  const stagingId = parent.stagingSiteId;
+  // The site being written to: the staging copy, or the live site itself
+  const stagingId =
+    parent.mode === "live" ? parent.rocketSiteId : parent.stagingSiteId;
+  if (!stagingId) throw new Error("No staging copy on record");
   const detail = await rocketGet(token, `/sites/${stagingId}`);
   const target: StagingTarget = {
     id: detail.id,
     domain: detail.domain,
     production: detail.production,
   };
-  assertStagingTarget(target, parent);
+  assertWriteTarget(target, parent);
 
   const memo = new Map<string, Promise<Map<string, RocketItem>>>();
   const once = (key: string, fn: () => Promise<Map<string, RocketItem>>) => {
@@ -652,16 +869,36 @@ async function fixSite(
 
   // Everything staging itself offers, not only what the plan saw on live
   await addStagingUpdates(rc);
+  let warning: string | undefined;
   actions.splice(0, actions.length, ...orderActions(actions));
   await save();
 
   const of = (section: string) =>
     actions.filter(a => sectionOf(a.kind) === section);
   // Plugins first: diagnosing them can add theme updates for bundled plugins.
-  await runPass(rc, of("plugins"), "plugins", save);
-  await runPass(rc, of("themes"), "themes", save);
-  for (const a of of("core")) await runCore(rc, a, save);
-  await runPass(rc, of("security"), "plugins", save);
+  try {
+    await runPass(rc, of("plugins"), "plugins", save);
+    await runPass(rc, of("themes"), "themes", save);
+    for (const a of of("core")) await runCore(rc, a, save);
+    await runPass(rc, of("security"), "plugins", save);
+  } finally {
+    // Also after an error: some updates may already have been applied
+    if (actions.some(a => a.status !== "skipped")) {
+      warning = await stagingWrite(
+        token,
+        target,
+        parent,
+        "POST",
+        "/cache/purge_everything",
+        {},
+      ).then(
+        () => undefined,
+        e =>
+          `Couldn't clear the cache — clear it manually: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+  return warning;
 }
 
 /** Add an update for every plugin/theme staging offers one for (Rocket.net's
@@ -799,7 +1036,7 @@ async function runPass(
   for (let i = 0; i < VERIFY_DELAYS_MS.length && requested.length > 0; i++) {
     await new Promise(r => setTimeout(r, VERIFY_DELAYS_MS[i]));
     waited += VERIFY_DELAYS_MS[i];
-    const after = await siteList(token, parent.stagingSiteId!, source).catch(
+    const after = await siteList(token, target.id as number, source).catch(
       () => null,
     );
     const last = i === VERIFY_DELAYS_MS.length - 1;
@@ -893,7 +1130,7 @@ export function doneNote(a: {
   if (a.kind === "update_theme" && a.covers?.length) {
     const list = a.covers.join(", ");
     notes.push(
-      `The newer ${list} ships with this theme — install it from the theme's bundled-plugins page in wp-admin, or re-run Fix on staging`,
+      `The newer ${list} ships with this theme — install it from the theme's bundled-plugins page in wp-admin, or re-run Process on staging`,
     );
   }
   return notes.length ? notes.join(". ") : undefined;
@@ -1715,7 +1952,7 @@ async function stagingWrite(
   subpath: string,
   body: Record<string, unknown>,
 ): Promise<RocketEnvelope> {
-  const id = assertStagingTarget(target, parent);
+  const id = assertWriteTarget(target, parent);
   const resp = await rocketFetch(`${ROCKET_API_BASE}/sites/${id}${subpath}`, {
     method,
     headers: { ...rocketHeaders(token), "Content-Type": "application/json" },
