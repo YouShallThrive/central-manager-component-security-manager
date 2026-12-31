@@ -47,8 +47,10 @@ import {
 } from "./_generated/server";
 import { RUN_BACKUP_LABEL } from "./backupRetention";
 import {
+  isPaidEditionRefusal,
   isVulnFix,
   itemDetail,
+  paidEditionReason,
   productionWording,
   orderActions,
   sectionOf,
@@ -1023,7 +1025,7 @@ async function runPass(
       if (msg.startsWith("Refusing Rocket.net write")) throw e;
       if (isUpdate(a)) {
         Object.assign(a, {
-          status: "failed",
+          status: isPaidEditionRefusal(msg) ? "skipped" : "failed",
           note: undefined,
           ...(await diagnose(rc, a, p.version, msg)),
         });
@@ -1409,8 +1411,9 @@ async function diagnose(
   const facts: string[] = [];
   // Routine updates (no open vulnerability, not needed for a bundled
   // plugin) get a plain reason; the vulnerability diagnostics don't apply.
-  const reason =
-    !isVulnFix(a) && !a.covers?.length
+  const reason = isPaidEditionRefusal(updateError ?? "")
+    ? diagnosePaidEdition
+    : !isVulnFix(a) && !a.covers?.length
       ? diagnosePlainReason
       : a.kind === "update_theme"
         ? diagnoseThemeReason
@@ -1434,6 +1437,16 @@ const attention = (reason: string, detail?: string): Diagnosis => ({
   reason,
   detail,
 });
+
+async function diagnosePaidEdition(
+  _rc: RunCtx,
+  a: FixAction,
+  version: string,
+  updateError: string | undefined,
+): Promise<Diagnosis> {
+  const component = a.kind === "update_theme" ? "theme" : "plugin";
+  return attention(paidEditionReason(component, version), updateError);
+}
 
 async function diagnosePlainReason(
   _rc: RunCtx,

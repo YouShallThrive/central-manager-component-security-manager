@@ -138,6 +138,15 @@ const PRODUCTION_WORDING: [RegExp, string][] = [
   [/\bstaging\b/g, "the production site"],
 ];
 
+export const isPaidEditionRefusal = (error: string): boolean =>
+  /version higher than expected/i.test(error);
+
+export const paidEditionReason = (
+  component: "plugin" | "theme",
+  version: string,
+): string =>
+  `The installed ${component} (v${version}) is newer than the version the updater offers, so it was left as it is — likely a paid edition. Update it in wp-admin on staging with a valid license.`;
+
 /** Run messages are written for staging; reword them for a production run. */
 export const productionWording = (text: string): string =>
   PRODUCTION_WORDING.reduce((s, [re, to]) => s.replace(re, to), text);
