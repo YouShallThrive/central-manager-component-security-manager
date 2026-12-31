@@ -33,6 +33,15 @@ describe("write guard", () => {
 });
 
 describe("production wording", () => {
+  test("a missing update offer reads correctly for a production run", () => {
+    expect(
+      productionWording(
+        "No update offered on staging (v1), though the last scan showed v2 as available",
+      ),
+    ).toBe(
+      "No update offered on the production site (v1), though the last scan showed v2 as available",
+    );
+  });
   test("staging messages are reworded for a production run", () => {
     expect(productionWording("Not installed on staging")).toBe(
       "Not installed on the production site",

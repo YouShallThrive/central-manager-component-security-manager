@@ -953,7 +953,10 @@ async function runPass(
       Object.assign(a, { status: "skipped", note: "Not installed on staging" });
       continue;
     }
-    a.prodVersion = prod.get(a.slug)?.version || a.prodVersion;
+    a.prodVersion =
+      rc.parent.mode === "production"
+        ? undefined
+        : prod.get(a.slug)?.version || a.prodVersion;
     a.fromVersion = p.version || a.fromVersion;
     a.name = p.title || a.name;
     if (await rc.cancelled()) {
@@ -1176,8 +1179,10 @@ async function runCore(rc: RunCtx, a: FixAction, save: () => Promise<unknown>) {
   try {
     // Production's version, read-only (wp-includes/version.php on production)
     a.prodVersion =
-      (await prodCoreVersion(rc.token, rc.parent.rocketSiteId)) ??
-      a.prodVersion;
+      rc.parent.mode === "production"
+        ? undefined
+        : ((await prodCoreVersion(rc.token, rc.parent.rocketSiteId)) ??
+          a.prodVersion);
 
     const vOut = await cli("core version");
     const from = parseCoreVersion(vOut);
@@ -1454,7 +1459,7 @@ async function diagnosePlainReason(
   }
   if (a.offered) {
     return attention(
-      `No update offered on staging (v${version}), though production was offered v${a.offered} — WordPress's update check on staging may be stale, or a premium license may not cover the staging domain.`,
+      `No update offered on staging (v${version}), though the last scan showed v${a.offered} as available — WordPress's update check on staging may be stale, or a premium license may not cover the staging domain.`,
     );
   }
   return { tone: "ok", reason: `No update offered on staging (v${version}).` };
