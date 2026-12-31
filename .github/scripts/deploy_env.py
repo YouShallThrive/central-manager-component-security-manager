@@ -194,6 +194,8 @@ def main():
         log(f"{env}/frontend bundle unchanged ({baseline}) — expected for "
             "backend-only deploys; if this deploy shipped src/ changes the "
             "stack did NOT roll")
+    api("POST", f"applications/{builder}/stop?docker_cleanup=false")
+    log(f"builder {builder} stopped")
     log(f"{env}/frontend DONE — live at {cfg['public']}")
 
 
