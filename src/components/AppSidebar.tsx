@@ -1,6 +1,6 @@
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useQuery } from "convex/react";
-import { LayoutDashboard, LogOut, Moon, Sun, Activity, Shield, AlertTriangle, Server } from "lucide-react";
+import { LayoutDashboard, LogOut, Moon, Sun, Activity, Shield, AlertTriangle } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { useTheme } from "@/contexts/ThemeContext";
 import { APP_NAME } from "@/lib/constants";
@@ -30,7 +30,6 @@ const navItems = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/vulnerabilities", label: "Vulnerability Alerts", icon: AlertTriangle },
   { href: "/activity", label: "Activity Log", icon: Activity },
-  { href: "/servers", label: "Servers", icon: Server },
 ];
 
 function NavLink({

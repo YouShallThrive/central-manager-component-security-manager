@@ -3,6 +3,17 @@ import type { FunctionReturnType } from "convex/server";
 import { Check, Copy, Loader2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { type ProcessSite, ProcessSiteList } from "@/components/ProcessSiteList";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,6 +43,7 @@ import {
 } from "../../convex/fixSections";
 
 type Action = FixAction;
+export type RunTarget = "staging" | "production";
 
 const actionKey = (a: Action) => `${a.kind}:${a.slug}`;
 
@@ -216,10 +228,12 @@ function CopyReport({ job }: { job: ReportJob }) {
 }
 
 function PlanView({
+  target,
   siteIds,
   onStarted,
   onCancel,
 }: {
+  target: RunTarget;
   siteIds: Id<"sites">[];
   onStarted: (jobId: Id<"stagingFixJobs">) => void;
   onCancel: () => void;
@@ -231,10 +245,10 @@ function PlanView({
       Object.fromEntries(
         (key ? (key.split(",") as Id<"sites">[]) : []).map(id => [
           id,
-          { query: api.stagingFix.plan, args: { siteIds: [id] } },
+          { query: api.stagingFix.plan, args: { siteIds: [id], target } },
         ]),
       ),
-    [key],
+    [key, target],
   );
   const results = useQueries(queries);
   const loaded = siteIds.map(
@@ -247,12 +261,14 @@ function PlanView({
     : undefined;
   const start = useMutation(api.stagingFix.start);
   const [starting, setStarting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const production = target === "production";
   const runnable = plans?.filter(p => !p.skipReason) ?? [];
 
   const handleStart = async () => {
     setStarting(true);
     try {
-      onStarted(await start({ siteIds }));
+      onStarted(await start({ siteIds, target }));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to start");
     } finally {
@@ -260,60 +276,85 @@ function PlanView({
     }
   };
 
+  const count = `${runnable.length} ${target} site${runnable.length !== 1 ? "s" : ""}`;
+  const rows: ProcessSite[] = (plans ?? []).map(p => {
+    const status = p.skipReason ? "skipped" : "ready";
+    return {
+      key: p.siteId,
+      domain: p.domain,
+      status,
+      actions: p.actions,
+      badge: <StatusBadge status={status} />,
+      message: p.skipReason,
+      details: p.skipReason ? undefined : (
+        <ActionSections actions={p.actions} mode="plan" />
+      ),
+    };
+  });
+
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Fix on staging — dry run</DialogTitle>
+        <DialogTitle>Process on {target} — dry run</DialogTitle>
         <DialogDescription>
-          Every available plugin, theme and WordPress core update is applied,
-          only to each site's Rocket.net staging copy. Live sites are never
-          touched.
+          {production
+            ? "Every available plugin, theme and WordPress core update is applied to the PRODUCTION sites, and Wordfence is activated where it's installed but off. Each site is backed up on Rocket.net first and left unchanged if the backup fails. Its cache is cleared afterwards."
+            : "Every available plugin, theme and WordPress core update is applied, only to each site's Rocket.net staging copy, and its cache is cleared afterwards. Production sites are never touched."}
           {plans &&
             ` ${runnable.length} will run, ${plans.length - runnable.length} skipped.`}
         </DialogDescription>
       </DialogHeader>
-      <div className="max-h-[55vh] overflow-y-auto rounded-md border divide-y">
-        {plans === undefined ? (
-          <div className="p-6 text-center text-sm text-muted-foreground">
-            Building plan…
-          </div>
-        ) : (
-          plans.map(p => (
-            <div key={p.siteId} className="p-3 space-y-1.5">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-medium">{p.domain}</span>
-                {p.skipReason && <StatusBadge status="skipped" />}
-                {p.skipReason && (
-                  <span className="text-xs text-muted-foreground">
-                    {p.skipReason}
-                  </span>
-                )}
-              </div>
-              {!p.skipReason && (
-                <ActionSections actions={p.actions} mode="plan" />
-              )}
-            </div>
-          ))
-        )}
-      </div>
+      {plans === undefined ? (
+        <div className="rounded-md border p-6 text-center text-sm text-muted-foreground">
+          Building plan…
+        </div>
+      ) : (
+        <ProcessSiteList sites={rows} mode="plan" />
+      )}
       <DialogFooter>
         <Button variant="outline" onClick={onCancel}>
-          Cancel
+          Close
         </Button>
         <Button
-          onClick={handleStart}
+          variant={production ? "destructive" : "default"}
+          onClick={() => setConfirming(true)}
           disabled={!plans || runnable.length === 0 || starting}
         >
           {starting && <Loader2 className="size-4 animate-spin" />}
-          Run on {runnable.length} staging site
-          {runnable.length !== 1 ? "s" : ""}
+          Run on {count}
         </Button>
       </DialogFooter>
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Are you sure you want to run this process on {count}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {production
+                ? "These are real production sites. Their plugins, themes and WordPress core will be updated now, and visitors can be affected."
+                : "The staging copies will be updated. Production sites are not touched."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleStart}>
+              Yes, run on {count}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }
 
-function JobView({ jobId }: { jobId: Id<"stagingFixJobs"> }) {
+function JobView({
+  jobId,
+  onClose,
+}: {
+  jobId: Id<"stagingFixJobs">;
+  onClose: () => void;
+}) {
   const job = useQuery(api.stagingFix.job, { jobId });
   const cancel = useMutation(api.stagingFix.cancel);
   const running = job?.status === "running";
@@ -340,7 +381,7 @@ function JobView({ jobId }: { jobId: Id<"stagingFixJobs"> }) {
     <>
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2">
-          Fix on staging
+          {job ? `Process on ${job.target}` : "Process"}
           {job?.status === "running" && (
             <Loader2 className="size-4 animate-spin" />
           )}
@@ -367,53 +408,57 @@ function JobView({ jobId }: { jobId: Id<"stagingFixJobs"> }) {
           )}
         </div>
       )}
-      <div className="max-h-[55vh] overflow-y-auto rounded-md border divide-y">
-        {job?.items.map(i => (
-          <div key={i._id} className="p-3 space-y-1.5">
-            <div className="flex items-center gap-2">
-              <StatusBadge status={i.status} />
-              <span className="text-sm font-medium">{i.domain}</span>
-              {i.stagingSiteId && (
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  staging #{i.stagingSiteId}
-                </span>
-              )}
-            </div>
-            {i.error && (
-              <p className="text-xs text-red-600 break-words">{i.error}</p>
-            )}
-            {i.status !== "skipped" && (
-              <ActionSections actions={i.actions} mode="run" />
-            )}
-          </div>
-        ))}
-      </div>
+      {job && (
+        <ProcessSiteList
+          mode="run"
+          sites={job.items.map(i => ({
+            key: i._id,
+            domain: i.domain,
+            status: i.status,
+            actions: i.actions,
+            badge: <StatusBadge status={i.status} />,
+            meta: i.stagingSiteId ? `staging #${i.stagingSiteId}` : undefined,
+            message: i.error ?? i.phase,
+            messageClass: i.error ? "text-red-600" : undefined,
+            details:
+              i.status !== "skipped" && i.actions.length > 0 ? (
+                <ActionSections actions={i.actions} mode="run" />
+              ) : undefined,
+          }))}
+        />
+      )}
       {job?.status === "done" && (
         <p className="text-xs text-muted-foreground">
-          Versions are re-read from staging after each change. Review staging
-          before pushing anything live.
+          {job.target === "production"
+            ? "Versions are re-read from each production site after each change. Check the sites now."
+            : "Versions are re-read from staging after each change. Review staging before pushing anything to production."}
         </p>
       )}
       {job && <CopyReport job={job} />}
-      {running && (
-        <DialogFooter>
+      <DialogFooter>
+        {running && (
           <Button variant="outline" onClick={handleCancel} disabled={cancelling}>
             {cancelling && <Loader2 className="size-4 animate-spin" />}
-            {cancelling ? "Cancelling..." : "Cancel"}
+            {cancelling ? "Cancelling..." : "Cancel run"}
           </Button>
-        </DialogFooter>
-      )}
+        )}
+        <Button variant="outline" onClick={onClose}>
+          Close
+        </Button>
+      </DialogFooter>
     </>
   );
 }
 
 export function StagingFixDialog({
+  target,
   open,
   onOpenChange,
   siteIds,
   jobId,
   onJobStarted,
 }: {
+  target: RunTarget;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   siteIds: Id<"sites">[];
@@ -424,10 +469,11 @@ export function StagingFixDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="h-[90vh] w-[90vw] max-h-[90vh] max-w-[90vw] overflow-y-auto sm:max-w-[90vw]">
         {jobId ? (
-          <JobView jobId={jobId} />
+          <JobView jobId={jobId} onClose={() => onOpenChange(false)} />
         ) : (
           open && (
             <PlanView
+              target={target}
               siteIds={siteIds}
               onStarted={onJobStarted}
               onCancel={() => onOpenChange(false)}

@@ -1,5 +1,5 @@
 /**
- * Labels and the plain-text report for Fix on staging, grouped into the
+ * Labels and the plain-text report for Process on staging / production, grouped into the
  * sections from convex/fixSections.ts. Pure, so it can be tested directly.
  *
  * The per-action/status labels live in convex/fixSections.ts and are
@@ -37,6 +37,7 @@ export type FixAction = {
 
 export type ReportJob = {
   _creationTime: number;
+  target?: "staging" | "production";
   status: "running" | "done";
   cancelledAt?: number;
   items: {
@@ -56,7 +57,7 @@ const indent = (pad: string, label: string, text: string) =>
 /** Plain-text report of a job, for pasting into Asana. */
 export function jobReport(job: ReportJob, when?: string): string {
   const lines = [
-    `Fix on staging — ${when ?? new Date(job._creationTime).toLocaleString()} — ${job.status === "running" ? "running" : job.cancelledAt ? "cancelled" : "finished"}`,
+    `Process on ${job.target ?? "staging"} — ${when ?? new Date(job._creationTime).toLocaleString()} — ${job.status === "running" ? "running" : job.cancelledAt ? "cancelled" : "finished"}`,
   ];
   for (const i of job.items) {
     lines.push(

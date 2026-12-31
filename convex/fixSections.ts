@@ -1,5 +1,5 @@
 /**
- * Sections for Fix on staging actions (Plugins, Themes, Core, Security):
+ * Sections for Process on staging / production actions (Plugins, Themes, Core, Security):
  * run order, grouping and per-section counts. Pure — no Convex imports — so
  * the dialog can use it too and it can be tested directly.
  *
@@ -129,6 +129,19 @@ export function sectionSummary<T extends ActionLike>(
 
 export const statusLabel = (status: string) => status.replace(/_/g, " ");
 
+const PRODUCTION_WORDING: [RegExp, string][] = [
+  [/check the site on staging before pushing to production/g, "check the production site now"],
+  [/Process on staging/g, "Process on production"],
+  [/this staging copy/g, "the production site"],
+  [/the staging domain/g, "the production domain"],
+  [/(^|\. )Staging /g, "$1The production site "],
+  [/\bstaging\b/g, "the production site"],
+];
+
+/** Run messages are written for staging; reword them for a production run. */
+export const productionWording = (text: string): string =>
+  PRODUCTION_WORDING.reduce((s, [re, to]) => s.replace(re, to), text);
+
 /** Name shown inside a section (the section says what kind it is). */
 export const actionLabel = <T extends ActionLike>(a: T) =>
   a.kind === "activate_wordfence"
@@ -167,7 +180,7 @@ export function actionLine<T extends ActionLike>(a: T): string {
     a.prodVersion &&
       a.fromVersion &&
       a.prodVersion !== a.fromVersion &&
-      `live ${a.prodVersion}`,
+      `production ${a.prodVersion}`,
   ]
     .filter(Boolean)
     .join(", ");
