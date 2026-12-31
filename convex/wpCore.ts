@@ -73,6 +73,27 @@ export function parseCheckUpdate(out: string): CoreCheck {
   return { kind: "error", output: out.trim() };
 }
 
+export async function checkCoreUpdate(
+  cli: (command: string) => Promise<string>,
+  flags: string,
+): Promise<CoreCheck> {
+  const json = parseCheckUpdate(
+    await cli(`core check-update --format=json ${flags}`),
+  );
+  if (json.kind !== "error" || json.output) return json;
+  return parseCheckUpdate(await cli(`core check-update ${flags}`));
+}
+
+export function newerRelease(
+  current: string,
+  ...known: (string | undefined)[]
+): string | undefined {
+  return known
+    .filter((x): x is string => !!x && compareVersions(current, x) < 0)
+    .sort(compareVersions)
+    .pop();
+}
+
 export type CoreUpdateOutcome = "success" | "already" | "error" | "unclear";
 
 /** Classify `wp core update` / `wp core update-db` output. */

@@ -64,9 +64,10 @@ import {
 } from "./stagingGuard";
 import { compareVersions } from "./vulnScan";
 import {
+  checkCoreUpdate,
   classifyCoreOutput,
   isMajorCoreUpdate,
-  parseCheckUpdate,
+  newerRelease,
   parseCoreVersion,
   parseVersionPhp,
 } from "./wpCore";
@@ -1193,9 +1194,7 @@ async function runCore(rc: RunCtx, a: FixAction, save: () => Promise<unknown>) {
     }
     a.fromVersion = from;
 
-    const check = parseCheckUpdate(
-      await cli(`core check-update --format=json ${CORE_CMD_FLAGS}`),
-    );
+    const check = await checkCoreUpdate(cli, CORE_CMD_FLAGS);
     if (check.kind === "error") {
       finish(
         "failed",
@@ -1205,7 +1204,15 @@ async function runCore(rc: RunCtx, a: FixAction, save: () => Promise<unknown>) {
       return;
     }
     if (check.kind === "latest") {
+      const newer = newerRelease(from, a.prodVersion, a.offered);
       a.offered = undefined;
+      if (newer) {
+        finish(
+          "needs_check",
+          `WordPress v${newer} wasn't offered as an update on staging (still v${from}), so nothing was changed.`,
+        );
+        return;
+      }
       finish(
         "skipped",
         `Already on the latest WordPress (v${from}).`,
