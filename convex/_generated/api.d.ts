@@ -11,6 +11,8 @@
 import type * as SmtpEmail from "../SmtpEmail.js";
 import type * as actionLogs from "../actionLogs.js";
 import type * as auth from "../auth.js";
+import type * as backupCleanup from "../backupCleanup.js";
+import type * as backupRetention from "../backupRetention.js";
 import type * as constants from "../constants.js";
 import type * as credentialSync from "../credentialSync.js";
 import type * as crons from "../crons.js";
@@ -47,6 +49,8 @@ declare const fullApi: ApiFromModules<{
   SmtpEmail: typeof SmtpEmail;
   actionLogs: typeof actionLogs;
   auth: typeof auth;
+  backupCleanup: typeof backupCleanup;
+  backupRetention: typeof backupRetention;
   constants: typeof constants;
   credentialSync: typeof credentialSync;
   crons: typeof crons;

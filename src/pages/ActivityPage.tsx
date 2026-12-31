@@ -14,6 +14,7 @@ const ACTION_LABELS: Record<string, string> = {
   php_version_sync: "PHP Version Sync",
   staging_fix: "Process on Staging",
   production_process: "Process on Production",
+  backup_cleanup: "Backup Cleanup",
 };
 
 export default function ActivityPage() {
