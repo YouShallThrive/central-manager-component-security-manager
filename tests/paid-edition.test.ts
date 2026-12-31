@@ -9,7 +9,7 @@ const REFUSAL =
   "PUT /plugins failed (500): Unable to update plugin: Warning: updraftplus: version higher than expected.,Error: No plugins updated.";
 
 describe("paid edition refusal", () => {
-  test("the urogenedbarrie.com error is recognised", () => {
+  test("a newer installed version is recognised", () => {
     expect(isPaidEditionRefusal(REFUSAL)).toBe(true);
   });
 
