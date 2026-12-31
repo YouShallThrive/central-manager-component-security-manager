@@ -45,6 +45,7 @@ import {
   type QueryCtx,
   query,
 } from "./_generated/server";
+import { RUN_BACKUP_LABEL } from "./backupRetention";
 import {
   isVulnFix,
   itemDetail,
@@ -71,7 +72,7 @@ import {
 } from "./wpCore";
 import { requireUser } from "./lib/auth";
 
-const ROCKET_API_BASE = "https://api.rocket.net/v1";
+export const ROCKET_API_BASE = "https://api.rocket.net/v1";
 const CONCURRENCY = 3;
 const WORDFENCE = "wordfence";
 // Re-read staging after these waits (ms), ~2 min in total. Rocket.net's PUT
@@ -705,7 +706,7 @@ export const backupProduction = internalAction({
           "POST",
           "/cloud_backups",
           {
-            label: `Before Process on production ${new Date().toISOString().slice(0, 16)} UTC`,
+            label: `${RUN_BACKUP_LABEL}${new Date().toISOString().slice(0, 16)} UTC`,
             includes_files: true,
             includes_database: true,
           },
@@ -1881,20 +1882,20 @@ type RocketItem = {
 };
 
 // Retry once on 401 — Rocket.net occasionally returns a transient 401.
-async function rocketFetch(url: string, init: RequestInit): Promise<Response> {
+export async function rocketFetch(url: string, init: RequestInit): Promise<Response> {
   const resp = await fetch(url, init);
   if (resp.status !== 401) return resp;
   await new Promise(r => setTimeout(r, 1500));
   return await fetch(url, init);
 }
 
-const rocketHeaders = (token: string) => ({
+export const rocketHeaders = (token: string) => ({
   Authorization: `Bearer ${token}`,
   Accept: "application/json",
   "User-Agent": "Mozilla/5.0 (compatible; SecurityManager/1.0)",
 });
 
-async function rocketGet(
+export async function rocketGet(
   token: string,
   path: string,
 ): Promise<Record<string, unknown>> {

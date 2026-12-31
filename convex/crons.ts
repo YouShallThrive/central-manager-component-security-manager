@@ -36,4 +36,11 @@ crons.daily(
   { offset: 0 },
 );
 
+crons.daily(
+  "daily-run-backup-cleanup",
+  { hourUTC: 7, minuteUTC: 0 },
+  internal.backupCleanup.run,
+  { offset: 0 },
+);
+
 export default crons;

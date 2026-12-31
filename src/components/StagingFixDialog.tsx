@@ -298,7 +298,7 @@ function PlanView({
         <DialogTitle>Process on {target} — dry run</DialogTitle>
         <DialogDescription>
           {production
-            ? "Every available plugin, theme and WordPress core update is applied to the PRODUCTION sites, and Wordfence is activated where it's installed but off. Each site is backed up on Rocket.net first and left unchanged if the backup fails. Its cache is cleared afterwards."
+            ? "Every available plugin, theme and WordPress core update is applied to the PRODUCTION sites, and Wordfence is activated where it's installed but off. Each site is backed up on Rocket.net first and left unchanged if the backup fails. These backups are deleted after 30 days. Its cache is cleared afterwards."
             : "Every available plugin, theme and WordPress core update is applied, only to each site's Rocket.net staging copy, and its cache is cleared afterwards. Production sites are never touched."}
           {plans &&
             ` ${runnable.length} will run, ${plans.length - runnable.length} skipped.`}
